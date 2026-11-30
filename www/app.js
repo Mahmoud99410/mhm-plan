@@ -12,7 +12,7 @@
   const Cap = window.Capacitor;
   const isNative = !!(Cap && Cap.isNativePlatform && Cap.isNativePlatform());
   const plugin = name => { try { return (Cap && ((Cap.Plugins && Cap.Plugins[name]) || (Cap.registerPlugin ? Cap.registerPlugin(name) : null))) || null; } catch (e) { return null; } };
-  const Filesystem = plugin('Filesystem'), Share = plugin('Share');
+  const Filesystem = plugin('Filesystem'), Share = plugin('Share'), Camera = plugin('Camera');
 
   // ---------------- settings & storage ----------------
   const LS = {
@@ -653,20 +653,41 @@
 
   // ---------------- SCAN a hand-drawn plan from a photo ----------------
   function scanStart() {
+    const native = isNative && Camera;
     sheet(t('scanTitle'), `<p class="muted">${t('scanIntro')}</p>
-      <div class="row"><label class="btn pri big">📷 ${t('takePhoto')}<input type="file" accept="image/*" capture="environment" id="scCam" hidden></label>
-      <label class="btn big">🖼 ${t('fromGallery')}<input type="file" accept="image/*" id="scGal" hidden></label></div>
+      <div class="row">${native ? `<button class="btn pri big" id="scCamN">📷 ${t('takePhoto')}</button><button class="btn big" id="scGalN">🖼 ${t('fromGallery')}</button>`
+        : `<label class="btn pri big">📷 ${t('takePhoto')}<input type="file" accept="image/*" capture="environment" id="scCam" hidden></label>
+      <label class="btn big">🖼 ${t('fromGallery')}<input type="file" accept="image/*" id="scGal" hidden></label>`}</div>
       <ul class="muted tips"><li>${t('scanTip1')}</li><li>${t('scanTip2')}</li><li>${t('scanTip3')}</li></ul>`, (b, close) => {
-      const pick = async e => { const f = e.target.files[0]; if (!f) return; close(); try { scanWizard(await loadPhoto(f)); } catch (err) { toast(t('invalid') + ': ' + (err.message || err)); } };
-      $('#scCam', b).onchange = pick; $('#scGal', b).onchange = pick;
+      const go = async getter => { try { const c = await getter(); close(); scanWizard(c); } catch (err) { const m = String(err && (err.message || err)); if (!/cancel/i.test(m)) toast(t('photoErr') + ' (' + m + ')'); } };
+      if (native) {
+        // the native camera plugin always returns an upright JPEG (also converts HEIC photos)
+        const nat = source => async () => {
+          const r = await Camera.getPhoto({ source, resultType: 'base64', quality: 85, width: 1600, height: 1600, correctOrientation: true, saveToGallery: false, allowEditing: false });
+          return canvasFromSrc('data:image/' + (r.format || 'jpeg') + ';base64,' + r.base64String);
+        };
+        $('#scCamN', b).onclick = () => go(nat('CAMERA')); $('#scGalN', b).onclick = () => go(nat('PHOTOS'));
+      } else {
+        const pick = e => { const f = e.target.files[0]; if (f) go(() => loadPhoto(f)); };
+        $('#scCam', b).onchange = pick; $('#scGal', b).onchange = pick;
+      }
     });
   }
-  function loadPhoto(file) {
-    return new Promise((res, rej) => {
-      const url = URL.createObjectURL(file), im = new Image();
-      im.onload = () => { const s = Math.min(1, 1000 / Math.max(im.width, im.height)); const c = document.createElement('canvas'); c.width = Math.round(im.width * s); c.height = Math.round(im.height * s); c.getContext('2d').drawImage(im, 0, 0, c.width, c.height); URL.revokeObjectURL(url); res(c); };
-      im.onerror = () => rej(new Error('image')); im.src = url;
-    });
+  function toCanvas(src, w, h) {
+    const s = Math.min(1, 1000 / Math.max(w, h)); const c = document.createElement('canvas');
+    c.width = Math.max(1, Math.round(w * s)); c.height = Math.max(1, Math.round(h * s)); c.getContext('2d').drawImage(src, 0, 0, c.width, c.height); return c;
+  }
+  function canvasFromSrc(url) {
+    return new Promise((res, rej) => { const im = new Image(); im.onload = () => res(toCanvas(im, im.naturalWidth, im.naturalHeight)); im.onerror = () => rej(new Error('decode')); im.src = url; });
+  }
+  // try every decoder the browser has: createImageBitmap → blob URL → data URL
+  async function loadPhoto(file) {
+    if (/hei[cf]/i.test(file.type) || /\.hei[cf]$/i.test(file.name)) throw new Error('HEIC');
+    try { if (window.createImageBitmap) { const bm = await createImageBitmap(file, { imageOrientation: 'from-image' }); const c = toCanvas(bm, bm.width, bm.height); bm.close && bm.close(); return c; } } catch (e) { /* next */ }
+    const url = URL.createObjectURL(file);
+    try { return await canvasFromSrc(url); } catch (e) { /* next */ } finally { setTimeout(() => URL.revokeObjectURL(url), 1000); }
+    const dataUrl = await new Promise((res, rej) => { const fr = new FileReader(); fr.onload = () => res(fr.result); fr.onerror = rej; fr.readAsDataURL(file); });
+    return canvasFromSrc(dataUrl);
   }
   function scanWizard(photo) {
     const st = { sens: 0.5, snap: 90, rooms: [], step: -1, ai: false };
