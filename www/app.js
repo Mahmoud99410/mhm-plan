@@ -214,6 +214,7 @@
       </div>` : `
       <button class="tb pri" data-a="newRoom">＋ ${t('addRoom')}</button>
       <button class="tb" data-a="startDraw">✎ ${t('draw')}</button>
+      <button class="tb" data-a="scan">📷 ${t('fromPhoto')}</button>
       <button class="tb" data-a="undo" ${undoStack.length ? '' : 'disabled'}>↶</button>
       <button class="tb" data-a="redo" ${redoStack.length ? '' : 'disabled'}>↷</button>
       <button class="tb" data-a="fit">⤢</button>
@@ -579,7 +580,7 @@
     right = Math.max(0, Math.min(L - width, right));
     return { right: G.r2(right), width, left: NaN, top: NaN, height, bottom, auto: {} };
   }
-  function openingForm(r, wall, kind, op, along) {
+  function openingForm(r, wall, kind, op, along, onDone) {
     const editing = !!op;
     const W = () => G.walls(r)[cur.wall];
     const cur = editing ? clone(op) : Object.assign({ id: uid(), kind, wall }, openingDefaults(r, wall, kind, along));
@@ -647,7 +648,191 @@
       const refresh = () => { b.innerHTML = html(); rebind(); requestAnimationFrame(check); };
       b.addEventListener('input', check);
       rebind(); requestAnimationFrame(check);
-    }, { wide: true });
+    }, { wide: true, onClose: onDone });
+  }
+
+  // ---------------- SCAN a hand-drawn plan from a photo ----------------
+  function scanStart() {
+    sheet(t('scanTitle'), `<p class="muted">${t('scanIntro')}</p>
+      <div class="row"><label class="btn pri big">📷 ${t('takePhoto')}<input type="file" accept="image/*" capture="environment" id="scCam" hidden></label>
+      <label class="btn big">🖼 ${t('fromGallery')}<input type="file" accept="image/*" id="scGal" hidden></label></div>
+      <ul class="muted tips"><li>${t('scanTip1')}</li><li>${t('scanTip2')}</li><li>${t('scanTip3')}</li></ul>`, (b, close) => {
+      const pick = async e => { const f = e.target.files[0]; if (!f) return; close(); try { scanWizard(await loadPhoto(f)); } catch (err) { toast(t('invalid') + ': ' + (err.message || err)); } };
+      $('#scCam', b).onchange = pick; $('#scGal', b).onchange = pick;
+    });
+  }
+  function loadPhoto(file) {
+    return new Promise((res, rej) => {
+      const url = URL.createObjectURL(file), im = new Image();
+      im.onload = () => { const s = Math.min(1, 1000 / Math.max(im.width, im.height)); const c = document.createElement('canvas'); c.width = Math.round(im.width * s); c.height = Math.round(im.height * s); c.getContext('2d').drawImage(im, 0, 0, c.width, c.height); URL.revokeObjectURL(url); res(c); };
+      im.onerror = () => rej(new Error('image')); im.src = url;
+    });
+  }
+  function scanWizard(photo) {
+    const st = { sens: 0.5, snap: 90, rooms: [], step: -1, ai: false };
+    const detect = () => {
+      const ctx = photo.getContext('2d'); const id = ctx.getImageData(0, 0, photo.width, photo.height);
+      const res = window.Sketch.analyze(id, { sens: st.sens });
+      st.rooms = res.rooms.map((r, i) => fromPoly(r.pts, i));
+    };
+    const fromPoly = (pts, i, extra) => {
+      const sh = window.Sketch.toShape(pts, st.snap || 0);
+      const n = sh.walls.length;
+      return Object.assign({ include: true, name: '', type: i === 0 && !extra ? 'room' : 'room', height: S.defH, shape: sh, lens: Array(n).fill(NaN), win: Array(n).fill(0), door: Array(n).fill(0) }, extra || {});
+    };
+    const resnap = () => st.rooms.forEach(r => { const img = r.shape.pts.map(p => ({ x: p.x, y: -p.y })); const keep = { lens: r.lens, win: r.win, door: r.door }; const nr = fromPoly(img, 0); r.shape = nr.shape; if (keep.lens.length === nr.lens.length) Object.assign(r, keep); });
+    // corner letters for every included room, continuing the project's sequence
+    const letters = () => { let k = P.nextLabel; return st.rooms.map(r => { if (!r.include) return null; const L = r.shape.walls.map((_, i) => G.letter(k + i)); k += r.shape.walls.length; return L; }); };
+    // cm per image pixel from every length typed so far
+    const scale = () => { const v = []; st.rooms.forEach(r => r.lens.forEach((L, i) => { if (L > 0 && r.shape.walls[i].px > 2) v.push(L / r.shape.walls[i].px); })); if (!v.length) return 0; v.sort((a, b) => a - b); return v[v.length >> 1]; };
+    detect();
+
+    const paintPhoto = (c, only) => {
+      const W = Math.min(c.parentElement.clientWidth || 600, 860), s = W / photo.width, H = Math.round(photo.height * s), dpr = window.devicePixelRatio || 1;
+      c.width = W * dpr; c.height = H * dpr; c.style.width = W + 'px'; c.style.height = H + 'px';
+      const x = c.getContext('2d'); x.setTransform(dpr, 0, 0, dpr, 0, 0); x.drawImage(photo, 0, 0, W, H);
+      x.fillStyle = 'rgba(255,255,255,0.35)'; x.fillRect(0, 0, W, H);
+      const L = letters();
+      st.rooms.forEach((r, ri) => {
+        if (only != null && ri !== only) return;
+        const col = D.COLS[ri % D.COLS.length], pts = r.shape.pts.map(p => ({ x: p.x * s, y: -p.y * s }));
+        x.globalAlpha = r.include ? 1 : 0.3;
+        x.beginPath(); pts.forEach((p, i) => i ? x.lineTo(p.x, p.y) : x.moveTo(p.x, p.y)); x.closePath();
+        x.fillStyle = col + '33'; x.fill(); x.strokeStyle = col; x.lineWidth = 3; x.stroke();
+        const cx = pts.reduce((a, p) => a + p.x, 0) / pts.length, cy = pts.reduce((a, p) => a + p.y, 0) / pts.length;
+        D.pill(x, (r.name || (t('t_room') + ' ' + (ri + 1))), cx, cy, '#fff', col, 'bold 13px system-ui');
+        if (L[ri]) pts.forEach((p, i) => { D.pill(x, L[ri][i], p.x, p.y, '#fff', '#be185d', 'bold 13px system-ui'); });
+        if (only != null && L[ri]) pts.forEach((p, i) => { const q = pts[(i + 1) % pts.length]; D.pill(x, L[ri][i] + L[ri][(i + 1) % pts.length], (p.x + q.x) / 2, (p.y + q.y) / 2, '#111827', '#fbbf24', 'bold 12px system-ui'); });
+        x.globalAlpha = 1;
+      });
+    };
+
+    let close = null;
+    const render = b => {
+      if (st.step < 0) {
+        b.innerHTML = `<div class="scanwrap"><canvas id="scC"></canvas></div>
+          <p class="${st.rooms.length ? 'ok' : 'bad'}">${st.rooms.length ? '✓ ' + t('found') + ' ' + st.rooms.length + ' ' + t('roomsWord') : t('noneFound')}</p>
+          <div class="g2"><label class="fld"><span>${t('sens')}</span><input type="range" min="0" max="1" step="0.05" value="${st.sens}" id="scSens"></label>
+          <label class="fld"><span>${t('angles')}</span><select id="scSnap"><option value="90" ${st.snap === 90 ? 'selected' : ''}>90°</option><option value="45" ${st.snap === 45 ? 'selected' : ''}>45°</option><option value="0" ${st.snap === 0 ? 'selected' : ''}>${t('free')}</option></select></label></div>
+          ${st.rooms.map((r, i) => `<label class="sw"><input type="checkbox" data-inc="${i}" ${r.include ? 'checked' : ''}><span style="color:${D.COLS[i % D.COLS.length]}">■</span><span>${t('t_room')} ${i + 1} — ${r.shape.walls.length} ${t('wallsWord')}</span></label>`).join('')}
+          <div class="row">${S.apiKey ? `<button class="btn" id="scAI">🤖 ${t('aiRead')}</button>` : `<span class="muted small">🤖 ${t('aiHint')}</span>`}</div>
+          <div class="row end"><button class="btn" data-close>${t('cancel')}</button><button class="btn pri" id="scNext" ${st.rooms.some(r => r.include) ? '' : 'disabled'}>${t('next')} ›</button></div>`;
+        requestAnimationFrame(() => paintPhoto($('#scC', b)));
+        $('#scSens', b).onchange = e => { st.sens = +e.target.value; detect(); render(b); };
+        $('#scSnap', b).onchange = e => { st.snap = +e.target.value; resnap(); render(b); };
+        $$('[data-inc]', b).forEach(c => c.onchange = () => { st.rooms[+c.dataset.inc].include = c.checked; render(b); });
+        const ai = $('#scAI', b); if (ai) ai.onclick = () => aiRead(b);
+        $('#scNext', b).onclick = () => { st.step = st.rooms.findIndex(r => r.include); render(b); };
+        return;
+      }
+      const ri = st.step, r = st.rooms[ri], L = letters()[ri], sc = scale();
+      const inc = st.rooms.map((x, i) => i).filter(i => st.rooms[i].include), pos = inc.indexOf(ri);
+      b.innerHTML = `<p class="muted">${t('t_room')} ${pos + 1} / ${inc.length}</p>
+        <div class="scanwrap small"><canvas id="scC"></canvas></div>
+        <div class="g2"><label class="fld"><span>${t('roomName')}</span><input id="scName" value="${esc(r.name)}" placeholder="${esc(typeLabel(r.type))}"></label>
+        <label class="fld"><span>${t('roomType')}</span><select id="scType">${typeOptions(r.type)}</select></label></div>
+        ${lenField(t('height'), r.height, 'id="scH"')}
+        <p class="muted">${t('enterLens')}</p>
+        <table class="wt"><thead><tr><th>${t('wall')}</th><th>${t('length')}</th><th>🪟</th><th>🚪</th></tr></thead><tbody>
+        ${r.shape.walls.map((w, i) => `<tr><td><b class="code big">${L[i]}${L[(i + 1) % L.length]}</b><small class="muted"> ${arrow(w.ang)}</small></td>
+          <td><input class="len wl" data-wi="${i}" inputmode="decimal" value="${esc(showVal(r.lens[i]))}" placeholder="${sc ? '≈ ' + G.fmtNum(w.px * sc, 0) : ''}"></td>
+          <td><div class="stp"><button data-st="win|${i}|-1">−</button><b>${r.win[i]}</b><button data-st="win|${i}|1">+</button></div></td>
+          <td><div class="stp"><button data-st="door|${i}|-1">−</button><b>${r.door[i]}</b><button data-st="door|${i}|1">+</button></div></td></tr>`).join('')}
+        </tbody></table>
+        <div class="chk" id="scChk"></div>
+        <div class="row end"><button class="btn" id="scBack">‹ ${t('back')}</button><button class="btn pri" id="scGo">${inc[pos + 1] != null ? t('next') + ' ›' : '✓ ' + t('createRooms')}</button></div>`;
+      requestAnimationFrame(() => paintPhoto($('#scC', b), ri));
+      const read = () => { r.name = $('#scName', b).value.trim(); r.type = $('#scType', b).value; const h = parse($('#scH', b).value); if (h > 0) r.height = h; $$('.wl', b).forEach(inp => { r.lens[+inp.dataset.wi] = parse(inp.value); }); };
+      const check = () => {
+        read(); const s = window.Sketch.solveWalls(r.shape.walls, r.lens), el = $('#scChk', b);
+        $$('.wl', b).forEach(inp => { const i = +inp.dataset.wi; if (!inp.value.trim() && s.solved.includes(i) && s.ok) inp.placeholder = '= ' + G.fmtNum(s.lens[i], 1) + ' ⟵ auto'; });
+        if (s.ok) { el.className = 'chk ok'; el.textContent = '✓ ' + (s.solved.length ? t('computed') + ': ' + s.solved.map(i => L[i] + L[(i + 1) % L.length] + ' = ' + G.fmtNum(s.lens[i], 1)).join(' · ') : t('closes')); }
+        else { el.className = 'chk ' + (s.error === 'more' ? 'warn' : 'bad'); el.textContent = s.error === 'more' ? t('needMoreLens') : s.error === 'parallel' ? t('parallelErr') : s.error === 'neg' ? t('negative') : t('gapErr') + ': ' + G.fmtNum(s.gap, 1) + ' cm'; }
+        $('#scGo', b).disabled = !s.ok; return s;
+      };
+      b.oninput = e => { if (e.target.classList.contains('wl') || e.target.id === 'scH') check(); };
+      $$('[data-st]', b).forEach(btn => btn.onclick = () => { read(); const [k, i, d] = btn.dataset.st.split('|'); r[k][+i] = Math.max(0, Math.min(6, r[k][+i] + +d)); render(b); });
+      $('#scBack', b).onclick = () => { read(); const prev = inc[pos - 1]; st.step = prev != null ? prev : -1; render(b); };
+      $('#scGo', b).onclick = () => { const s = check(); if (!s.ok) return; r.solved = s; const next = inc[pos + 1]; if (next != null) { st.step = next; render(b); } else finish(); };
+      check();
+    };
+    const arrow = a => ({ 0: '→', 45: '↗', 90: '↑', 135: '↖', 180: '←', 225: '↙', 270: '↓', 315: '↘' }[Math.round(a)] || Math.round(a) + '°');
+
+    // Ask Claude (user's own API key) to read the sketch: corners, written lengths, windows and doors
+    async function aiRead(b) {
+      const btn = $('#scAI', b); btn.disabled = true; btn.textContent = '⏳ ' + t('aiWorking');
+      try {
+        const data = photo.toDataURL('image/jpeg', 0.85).split(',')[1];
+        const prompt = 'This photo shows a hand-drawn floor plan (one room or a whole house) on paper. Return ONLY JSON, no prose: '
+          + '{"rooms":[{"name":"","corners":[{"label":"A","x":0.0,"y":0.0}],"walls":[{"length_cm":null,"windows":0,"doors":0}]}]} '
+          + 'Each room is one closed area. corners: the room\'s corner points in drawing order, x and y normalised to 0..1 of the image width/height (y downwards), with the letter written next to it if any. '
+          + 'walls[i] is the wall from corners[i] to corners[i+1] (last one closes back to the first); length_cm only if a length is written on the drawing (convert m to cm), else null; '
+          + 'windows/doors: how many are drawn or written on that wall. name: room name if written (keep the language), else "".';
+        const resp = await fetch('https://api.anthropic.com/v1/messages', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', 'x-api-key': S.apiKey, 'anthropic-version': '2023-06-01', 'anthropic-dangerous-direct-browser-access': 'true' },
+          body: JSON.stringify({ model: S.aiModel || 'claude-sonnet-5-5', max_tokens: 4000, messages: [{ role: 'user', content: [{ type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data } }, { type: 'text', text: prompt }] }] }),
+        });
+        const j = await resp.json();
+        if (!resp.ok) throw new Error((j.error && j.error.message) || resp.status);
+        const txt = (j.content || []).map(c => c.text || '').join(''); const m = txt.match(/\{[\s\S]*\}/); if (!m) throw new Error('no JSON');
+        const out = JSON.parse(m[0]);
+        const rooms = (out.rooms || []).filter(r => r.corners && r.corners.length >= 3).map((r, i) => {
+          const pts = r.corners.map(c => ({ x: c.x * photo.width, y: c.y * photo.height }));
+          const room = fromPoly(pts, i, { name: r.name || '' });
+          // toShape may have reversed / rotated the order: map the AI's walls by matching corner positions
+          const shp = room.shape.pts.map(p => ({ x: p.x, y: -p.y }));
+          const idx = shp.map(p => pts.reduce((bi, q, k) => Math.hypot(q.x - p.x, q.y - p.y) < Math.hypot(pts[bi].x - p.x, pts[bi].y - p.y) ? k : bi, 0));
+          const n = pts.length, rev = room.shape.pts.length > 1 && idx.length > 1 && ((idx[1] - idx[0] + n) % n) !== 1;
+          room.shape.walls.forEach((w, k) => {
+            const a = idx[k], wi = rev ? (a - 1 + n) % n : a, src = (r.walls || [])[wi] || {};
+            if (src.length_cm > 0) room.lens[k] = +src.length_cm; room.win[k] = +src.windows || 0; room.door[k] = +src.doors || 0;
+          });
+          return room;
+        });
+        if (!rooms.length) throw new Error(t('noneFound'));
+        st.rooms = rooms; st.ai = true; toast('🤖 ✓ ' + rooms.length + ' ' + t('roomsWord'));
+      } catch (e) { toast('🤖 ' + (e.message || e)); }
+      render(b);
+    }
+
+    function finish() {
+      const sc = scale() || 1; const created = [];
+      close();
+      commit(() => {
+        // keep the rooms' relative positions from the drawing; put the set to the right of the existing plan
+        const inc = st.rooms.filter(r => r.include && r.solved && r.solved.ok);
+        const o = freeOrigin(); let minx = Infinity, miny = Infinity;
+        inc.forEach(r => r.shape.pts.forEach(p => { minx = Math.min(minx, p.x * sc); miny = Math.min(miny, p.y * sc); }));
+        for (const r of inc) {
+          const base = { x: r.shape.pts[0].x * sc - minx + o.x, y: r.shape.pts[0].y * sc - miny + o.y };
+          let corners = r.solved.corners.map(p => ({ x: G.r2(p.x + base.x), y: G.r2(p.y + base.y) }));
+          if (snapOn) { const g = S.grid; const dx = Math.round(corners[0].x / g) * g - corners[0].x, dy = Math.round(corners[0].y / g) * g - corners[0].y; corners = corners.map(p => ({ x: G.r2(p.x + dx), y: G.r2(p.y + dy) })); }
+          const labels = corners.map((_, i) => G.letter(P.nextLabel + i)); P.nextLabel += corners.length;
+          const nr = { id: uid(), name: r.name || typeLabel(r.type), type: r.type, height: r.height, wallT: S.defT, corners, labels, openings: [] };
+          r.shape.walls.forEach((w, i) => {
+            const L = r.solved.lens[i], items = [];
+            for (let k = 0; k < r.win[i]; k++) items.push('window'); for (let k = 0; k < r.door[i]; k++) items.push('door');
+            items.forEach((kind, k) => {
+              const along = L * (k + 1) / (items.length + 1);
+              const d = openingDefaults(nr, i, kind, along); d.right = Math.max(0, Math.min(L - d.width, G.r2(along - d.width / 2)));
+              const op = Object.assign({ id: uid(), kind, wall: i, n: Date.now() + created.length }, d);
+              const s2 = G.solveOpening(op, L, nr.height); Object.assign(op, { left: s2.left, top: s2.top, auto: { left: true, top: true } });
+              nr.openings.push(op); created.push({ room: nr, op });
+            });
+          });
+          P.rooms.push(nr); sel = nr.id;
+        }
+        planFit = true;
+      });
+      resizePlan(); drawPlan();
+      toast(t('created'));
+      // then walk through every window/door so the exact distances can be typed
+      const queue = created.slice();
+      const nextOp = () => { const it = queue.shift(); if (!it) return; const r = room(it.room.id); const op = r && r.openings.find(o => o.id === it.op.id); if (op) openingForm(r, op.wall, op.kind, op, null, nextOp); else nextOp(); };
+      setTimeout(nextOp, 250);
+    }
+    close = sheet(t('scanTitle'), '<div id="scBody"></div>', b => render(b), { wide: true });
   }
 
   // ---------------- 3D tab ----------------
@@ -816,11 +1001,13 @@
       <label class="fld"><span>${t('currency')}</span><input id="sCur" value="${esc(S.currency)}"></label></div>
       <h4>${t('openDefaults')}</h4>
       <div class="g2">${lenField(t('winW'), S.winW, 'id="sWW"')}${lenField(t('winH'), S.winH, 'id="sWH"')}${lenField(t('winSill'), S.winSill, 'id="sWS"')}${lenField(t('doorW'), S.doorW, 'id="sDW"')}${lenField(t('doorH'), S.doorH, 'id="sDH"')}</div>
+      <h4>${t('aiSection')}</h4>
+      <label class="fld"><span>${t('apiKey')}</span><input id="sKey" type="password" autocomplete="off" value="${esc(S.apiKey || '')}" placeholder="sk-ant-…"></label>
       <h4>${t('roomTypes')}</h4>
       <div class="chips" id="sTypes">${typesHtml()}</div>
       <div class="row"><input id="sTypeIn" class="grow" placeholder="${t('typeName')}"><button class="btn" id="sTypeAdd">＋ ${t('addType')}</button></div>
       <div class="row end"><button class="btn" data-close>${t('cancel')}</button><button class="btn pri" id="sOk">${t('save')}</button></div>
-      <p class="muted center">MHM Plan v1.1.0</p>`, (b, close) => {
+      <p class="muted center">MHM Plan v1.2.0</p>`, (b, close) => {
       let col = S.colColor; const types = clone(S.types || []);
       const setCol = c => { col = c; $('#sColC', b).value = c; $$('.swatch', b).forEach(x => x.classList.toggle('on', x.dataset.c === c)); };
       $$('.swatch', b).forEach(x => x.onclick = () => setCol(x.dataset.c));
@@ -835,7 +1022,7 @@
         const set = (k, id, min) => { const v = L(id); if (v >= (min || 0.1)) S[k] = v; };
         set('colSize', '#sCol', 1); set('defH', '#sH', 1); set('winW', '#sWW'); set('winH', '#sWH'); set('winSill', '#sWS', 0); set('doorW', '#sDW'); set('doorH', '#sDH');
         const tt = L('#sT'); if (tt >= 0) S.defT = tt;
-        S.currency = $('#sCur', b).value.trim() || 'JOD'; S.types = types;
+        S.currency = $('#sCur', b).value.trim() || 'JOD'; S.types = types; S.apiKey = $('#sKey', b).value.trim();
         LS.set('settings', S); I18n.set(S.lang); close(); v3Refit = false; renderAll(); requestAnimationFrame(drawPlan);
       };
     });
@@ -871,6 +1058,7 @@
       const act = a.dataset.a, r = sel && room(sel);
       switch (act) {
         case 'newRoom': roomForm(null, null); break;
+        case 'scan': scanStart(); break;
         case 'startDraw': mode = 'draw'; drawPts = []; preview = null; sel = null; renderPlanUI(); break;
         case 'cancelDraw': mode = 'select'; drawPts = []; preview = null; renderPlanUI(); break;
         case 'tapAdd': tapAdd = !tapAdd; renderPlanUI(); break;
