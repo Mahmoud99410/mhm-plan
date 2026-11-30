@@ -1,0 +1,207 @@
+// MHM Plan — 2D drawing of plans and wall elevations on a canvas (screen and PDF share this code)
+(function (root) {
+  'use strict';
+  const G = root.Geom;
+
+  const PAL = {
+    dark: { bg: '#0b1220', grid: '#162034', grid2: '#1e2b45', wall: '#cbd5e1', wallSel: '#38bdf8', floor: 'rgba(56,189,248,0.06)', floorSel: 'rgba(56,189,248,0.16)',
+      text: '#e2e8f0', dim: '#fbbf24', label: '#f472b6', win: '#7dd3fc', door: '#fb923c', muted: '#94a3b8' },
+    light: { bg: '#ffffff', grid: '#eef2f7', grid2: '#dfe6ef', wall: '#1e293b', wallSel: '#0369a1', floor: 'rgba(14,116,144,0.05)', floorSel: 'rgba(14,116,144,0.14)',
+      text: '#0f172a', dim: '#b45309', label: '#be185d', win: '#0284c7', door: '#c2410c', muted: '#64748b' },
+  };
+
+  // view: { scale (px per cm), ox, oy (screen px of world 0,0) }  world y-up → screen y-down
+  const toS = (v, p) => ({ x: v.ox + p.x * v.scale, y: v.oy - p.y * v.scale });
+  const toW = (v, s) => ({ x: (s.x - v.ox) / v.scale, y: (v.oy - s.y) / v.scale });
+
+  function bounds(rooms, pad) {
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const r of rooms) for (const p of G.offsetPoly(r.corners, (r.wallT || 0))) {
+      x0 = Math.min(x0, p.x); y0 = Math.min(y0, p.y); x1 = Math.max(x1, p.x); y1 = Math.max(y1, p.y);
+    }
+    if (!isFinite(x0)) return { x0: -200, y0: -200, x1: 600, y1: 500 };
+    pad = pad || 0;
+    return { x0: x0 - pad, y0: y0 - pad, x1: x1 + pad, y1: y1 + pad };
+  }
+  function fitView(rooms, w, h, pad) {
+    const b = bounds(rooms, pad == null ? 80 : pad);
+    const scale = Math.min(w / (b.x1 - b.x0), h / (b.y1 - b.y0));
+    return { scale, ox: w / 2 - (b.x0 + b.x1) / 2 * scale, oy: h / 2 + (b.y0 + b.y1) / 2 * scale };
+  }
+
+  function drawGrid(ctx, v, w, h, pal, step) {
+    ctx.fillStyle = pal.bg; ctx.fillRect(0, 0, w, h);
+    let s = step || 10; while (s * v.scale < 8) s *= 5;
+    const big = s * 10;
+    const tl = toW(v, { x: 0, y: 0 }), br = toW(v, { x: w, y: h });
+    ctx.lineWidth = 1;
+    for (const [st, col] of [[s, pal.grid], [big, pal.grid2]]) {
+      ctx.strokeStyle = col; ctx.beginPath();
+      for (let x = Math.floor(tl.x / st) * st; x <= br.x; x += st) { const sx = Math.round(toS(v, { x, y: 0 }).x) + 0.5; ctx.moveTo(sx, 0); ctx.lineTo(sx, h); }
+      for (let y = Math.floor(br.y / st) * st; y <= tl.y; y += st) { const sy = Math.round(toS(v, { x: 0, y }).y) + 0.5; ctx.moveTo(0, sy); ctx.lineTo(w, sy); }
+      ctx.stroke();
+    }
+  }
+
+  function pathPoly(ctx, v, pts) {
+    pts.forEach((p, i) => { const s = toS(v, p); i ? ctx.lineTo(s.x, s.y) : ctx.moveTo(s.x, s.y); });
+    ctx.closePath();
+  }
+
+  function pill(ctx, text, x, y, fg, bg, font) {
+    ctx.font = font; const w = ctx.measureText(text).width + 8, h = parseFloat((font.match(/(\d+(?:\.\d+)?)px/) || [0, 12])[1]) + 8;
+    ctx.fillStyle = bg; ctx.beginPath();
+    if (ctx.roundRect) ctx.roundRect(x - w / 2, y - h / 2, w, h, 4); else ctx.rect(x - w / 2, y - h / 2, w, h);
+    ctx.fill(); ctx.fillStyle = fg; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(text, x, y + 0.5);
+    return { x: x - w / 2, y: y - h / 2, w, h };
+  }
+
+  // opts: { pal, selectedId, dims, unit, labels, openings, names, hit:[] (collect wall-length label boxes), fontScale }
+  function drawRooms(ctx, v, rooms, opts) {
+    const pal = opts.pal, fs = opts.fontScale || 1;
+    const F = n => Math.round(n * fs) + 'px system-ui, -apple-system, "Segoe UI", Tahoma, sans-serif';
+    // floors
+    for (const r of rooms) {
+      ctx.beginPath(); pathPoly(ctx, v, r.corners);
+      ctx.fillStyle = r.id === opts.selectedId ? pal.floorSel : pal.floor; ctx.fill();
+    }
+    // walls (band between inner face and outer face)
+    for (const r of rooms) {
+      const t = r.wallT || 0, sel = r.id === opts.selectedId;
+      const outer = G.offsetPoly(r.corners, t);
+      ctx.beginPath(); pathPoly(ctx, v, outer); pathPoly(ctx, v, r.corners.slice().reverse());
+      ctx.fillStyle = sel ? pal.wallSel : pal.wall; ctx.globalAlpha = 0.85; ctx.fill('evenodd'); ctx.globalAlpha = 1;
+      ctx.lineWidth = sel ? 2 : 1.2; ctx.strokeStyle = sel ? pal.wallSel : pal.wall;
+      ctx.beginPath(); pathPoly(ctx, v, r.corners); ctx.stroke();
+      // openings
+      if (opts.openings !== false) drawOpenings(ctx, v, r, pal);
+    }
+    // labels: corners, wall lengths, names
+    for (const r of rooms) {
+      const t = r.wallT || 0, W = G.walls(r), sel = r.id === opts.selectedId;
+      if (opts.dims !== false) {
+        W.forEach((w, i) => {
+          const n = G.outward(w.a, w.b), mid = { x: (w.a.x + w.b.x) / 2, y: (w.a.y + w.b.y) / 2 };
+          const off = t + 14 / v.scale * fs + 6 / v.scale;
+          const pIn = toS(v, { x: mid.x - n.x * (10 / v.scale) * fs * 1.4, y: mid.y - n.y * (10 / v.scale) * fs * 1.4 });
+          const pOut = toS(v, { x: mid.x + n.x * off, y: mid.y + n.y * off });
+          const txt = G.fmtLen(w.length, opts.unit);
+          const box = pill(ctx, txt, pOut.x, pOut.y, '#111827', pal.dim, 'bold ' + F(11));
+          if (opts.hit) opts.hit.push({ roomId: r.id, wall: i, box });
+          ctx.fillStyle = pal.muted; ctx.font = F(10); ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+          ctx.fillText(w.code, pIn.x, pIn.y);
+        });
+      }
+      if (opts.labels !== false) {
+        const inner = G.offsetPoly(r.corners, -(16 / v.scale) * fs);
+        r.corners.forEach((p, i) => {
+          const s = toS(v, inner[i] || p);
+          ctx.beginPath(); ctx.arc(s.x, s.y, 9 * fs, 0, Math.PI * 2); ctx.fillStyle = pal.label; ctx.fill();
+          ctx.fillStyle = '#fff'; ctx.font = 'bold ' + F(10); ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+          ctx.fillText(r.labels[i], s.x, s.y + 0.5);
+          if (sel && opts.handles) { const c = toS(v, p); ctx.beginPath(); ctx.arc(c.x, c.y, 7, 0, Math.PI * 2); ctx.strokeStyle = pal.wallSel; ctx.lineWidth = 2; ctx.fillStyle = pal.bg; ctx.fill(); ctx.stroke(); }
+        });
+      }
+      if (opts.names !== false) {
+        const c = toS(v, G.centroid(r.corners));
+        ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.fillStyle = pal.text; ctx.font = 'bold ' + F(13); ctx.fillText(r.name, c.x, c.y - 9 * fs);
+        ctx.fillStyle = pal.muted; ctx.font = F(11); ctx.fillText(G.fmtNum(G.area(r.corners) / 10000) + ' m²', c.x, c.y + 8 * fs);
+      }
+    }
+  }
+
+  function drawOpenings(ctx, v, r, pal) {
+    const t = r.wallT || 0, W = G.walls(r);
+    for (const op of r.openings || []) {
+      const w = W[op.wall]; if (!w) continue;
+      const u = { x: (w.b.x - w.a.x) / w.length, y: (w.b.y - w.a.y) / w.length }, n = G.outward(w.a, w.b);
+      const p0 = { x: w.a.x + u.x * op.right, y: w.a.y + u.y * op.right }, p1 = { x: p0.x + u.x * op.width, y: p0.y + u.y * op.width };
+      const q0 = { x: p0.x + n.x * t, y: p0.y + n.y * t }, q1 = { x: p1.x + n.x * t, y: p1.y + n.y * t };
+      ctx.beginPath(); pathPoly(ctx, v, [p0, p1, q1, q0]); ctx.fillStyle = pal.bg; ctx.fill();
+      ctx.strokeStyle = op.kind === 'door' ? pal.door : pal.win; ctx.lineWidth = 1.5;
+      if (op.kind === 'window') {
+        ctx.stroke();
+        const m0 = toS(v, { x: p0.x + n.x * t / 2, y: p0.y + n.y * t / 2 }), m1 = toS(v, { x: p1.x + n.x * t / 2, y: p1.y + n.y * t / 2 });
+        ctx.beginPath(); ctx.moveTo(m0.x, m0.y); ctx.lineTo(m1.x, m1.y); ctx.lineWidth = 2.5; ctx.stroke();
+      } else {
+        // leaf + swing arc into the room, hinged at p0
+        const leaf = { x: p0.x - n.x * op.width, y: p0.y - n.y * op.width };
+        const s0 = toS(v, p0), s1 = toS(v, leaf), s2 = toS(v, p1);
+        ctx.beginPath(); ctx.moveTo(s0.x, s0.y); ctx.lineTo(s1.x, s1.y); ctx.stroke();
+        const a1 = Math.atan2(s1.y - s0.y, s1.x - s0.x), a2 = Math.atan2(s2.y - s0.y, s2.x - s0.x);
+        let d = a2 - a1; while (d > Math.PI) d -= 2 * Math.PI; while (d < -Math.PI) d += 2 * Math.PI;
+        ctx.beginPath(); ctx.setLineDash([4, 3]); ctx.arc(s0.x, s0.y, op.width * v.scale, a1, a2, d < 0); ctx.stroke(); ctx.setLineDash([]);
+      }
+    }
+  }
+
+  // ---------- elevation (one wall seen from inside the room) ----------
+  // In the picture the wall's LEFT end (corner i+1) is on the left, RIGHT end (corner i) on the right.
+  function drawElevation(ctx, w, h, room, wallIdx, opts) {
+    opts = opts || {};
+    const pal = opts.pal || PAL.light, unit = opts.unit || 'cm';
+    const W = G.walls(room)[wallIdx]; if (!W) return;
+    const L = W.length, H = room.height;
+    const fs = opts.fontScale || 1, F = n => Math.round(n * fs) + 'px system-ui, -apple-system, "Segoe UI", Tahoma, sans-serif';
+    const nOps = (room.openings || []).filter(o => o.wall === wallIdx).length;
+    const padL = 70 * fs, padR = 70 * fs, padT = 40 * fs, padB = (96 + 30 * Math.max(0, nOps - 1)) * fs;
+    const sc = Math.min((w - padL - padR) / L, (h - padT - padB) / H);
+    const X0 = padL + ((w - padL - padR) - L * sc) / 2, Y0 = padT + ((h - padT - padB) - H * sc) / 2 + H * sc; // floor line y
+    const X = u => X0 + u * sc, Y = z => Y0 - z * sc;
+    ctx.fillStyle = pal.bg; ctx.fillRect(0, 0, w, h);
+    ctx.fillStyle = pal.floor; ctx.fillRect(X(0), Y(H), L * sc, H * sc);
+    ctx.strokeStyle = pal.wall; ctx.lineWidth = 2; ctx.strokeRect(X(0), Y(H), L * sc, H * sc);
+    ctx.font = F(10); ctx.fillStyle = pal.muted; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText((opts.ceilText || 'Ceiling'), X(L / 2), Y(H) - 10 * fs);
+    // corner letters (left = to, right = from)
+    pill(ctx, W.to, X(0), Y(0) + 16 * fs, '#fff', pal.label, 'bold ' + F(12));
+    pill(ctx, W.from, X(L), Y(0) + 16 * fs, '#fff', pal.label, 'bold ' + F(12));
+    // overall length
+    dimH(ctx, X(0), X(L), Y(0) + (68 + 30 * Math.max(0, nOps - 1)) * fs, W.code + ' = ' + G.fmtLen(L, unit), pal.text, fs);
+    dimV(ctx, X(L) + 40 * fs, Y(0), Y(H), G.fmtLen(H, unit), pal.text, fs);
+
+    const counters = { window: 0, door: 0 };
+    const sorted = (root.App && root.App.orderedOpenings) ? root.App.orderedOpenings(room, wallIdx) : (room.openings || []).filter(o => o.wall === wallIdx);
+    sorted.forEach((op, k) => {
+      const n = ++counters[op.kind];
+      const codes = G.openingCodes(op.kind, W.code, n);
+      const xl = L - op.right - op.width; // left edge in picture coords
+      const col = op.kind === 'door' ? pal.door : pal.win;
+      const hi = opts.highlight && op.id === opts.highlight;
+      ctx.fillStyle = op.kind === 'door' ? 'rgba(251,146,60,0.25)' : 'rgba(125,211,252,0.3)';
+      ctx.fillRect(X(xl), Y(op.bottom + op.height), op.width * sc, op.height * sc);
+      ctx.strokeStyle = col; ctx.lineWidth = hi ? 3 : 1.5; ctx.strokeRect(X(xl), Y(op.bottom + op.height), op.width * sc, op.height * sc);
+      if (op.kind === 'window') { ctx.beginPath(); ctx.moveTo(X(xl + op.width / 2), Y(op.bottom)); ctx.lineTo(X(xl + op.width / 2), Y(op.bottom + op.height)); ctx.lineWidth = 1; ctx.stroke(); }
+      pill(ctx, codes.name, X(xl + op.width / 2), Y(op.bottom + op.height / 2), '#fff', col, 'bold ' + F(10));
+      // horizontal chain under the floor line
+      const yy = Y(0) + (44 + k * 30) * fs;
+      const tc = hi ? pal.dim : pal.text;
+      dimH(ctx, X(0), X(xl), yy, codes.left + ' ' + G.fmtNum(op.left, 1), tc, fs);
+      dimH(ctx, X(xl), X(xl + op.width), yy - 16 * fs, G.fmtNum(op.width, 1), tc, fs);
+      dimH(ctx, X(xl + op.width), X(L), yy, codes.right + ' ' + G.fmtNum(op.right, 1), tc, fs);
+      // vertical chain beside the opening
+      const vx = X(xl) - 14 * fs;
+      if (op.top > 0.5) dimV(ctx, vx, Y(op.bottom + op.height), Y(H), '↑' + G.fmtNum(op.top, 1), tc, fs);
+      dimV(ctx, X(xl + op.width) + 14 * fs, Y(op.bottom), Y(op.bottom + op.height), G.fmtNum(op.height, 1), tc, fs);
+      if (op.bottom > 0.5) dimV(ctx, vx, Y(0), Y(op.bottom), '↓' + G.fmtNum(op.bottom, 1), tc, fs);
+    });
+    if (opts.caption) { ctx.fillStyle = pal.muted; ctx.font = F(10); ctx.textAlign = 'center'; ctx.fillText(opts.caption, w / 2, h - 10 * fs); }
+  }
+  function dimH(ctx, x0, x1, y, text, col, fs) {
+    if (Math.abs(x1 - x0) < 2) return;
+    ctx.strokeStyle = col; ctx.fillStyle = col; ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(x0, y); ctx.lineTo(x1, y); ctx.moveTo(x0, y - 5); ctx.lineTo(x0, y + 5); ctx.moveTo(x1, y - 5); ctx.lineTo(x1, y + 5); ctx.stroke();
+    ctx.font = Math.round(10 * fs) + 'px system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'bottom';
+    ctx.fillText(text, (x0 + x1) / 2, y - 2);
+  }
+  function dimV(ctx, x, y0, y1, text, col, fs) {
+    if (Math.abs(y1 - y0) < 2) return;
+    ctx.strokeStyle = col; ctx.fillStyle = col; ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(x, y0); ctx.lineTo(x, y1); ctx.moveTo(x - 5, y0); ctx.lineTo(x + 5, y0); ctx.moveTo(x - 5, y1); ctx.lineTo(x + 5, y1); ctx.stroke();
+    ctx.save(); ctx.translate(x - 3, (y0 + y1) / 2); ctx.rotate(-Math.PI / 2);
+    ctx.font = Math.round(10 * fs) + 'px system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'bottom'; ctx.fillText(text, 0, 0); ctx.restore();
+  }
+
+  root.Draw = { PAL, toS, toW, bounds, fitView, drawGrid, drawRooms, drawElevation, pill };
+})(window);

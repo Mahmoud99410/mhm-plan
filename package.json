@@ -1,0 +1,42 @@
+{
+  "name": "mhm-plan",
+  "version": "1.0.0",
+  "description": "MHM Plan — house floor plans in cm, 3D view, wall elevations and material quantities (tiles, gypsum board, paint…)",
+  "main": "main.js",
+  "author": "Mahmoud",
+  "license": "MIT",
+  "scripts": {
+    "start": "electron .",
+    "test": "node test/run.js",
+    "build:win": "electron-builder --win portable nsis --publish never",
+    "cap:sync": "cap sync android",
+    "postinstall": "node scripts/copy-libs.js"
+  },
+  "dependencies": {
+    "@capacitor/android": "^6.2.0",
+    "@capacitor/core": "^6.2.0",
+    "@capacitor/filesystem": "^6.0.2",
+    "@capacitor/share": "^6.0.3"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^6.2.0",
+    "electron": "^33.2.1",
+    "electron-builder": "^25.1.8",
+    "jspdf": "2.5.2",
+    "three": "0.170.0"
+  },
+  "build": {
+    "appId": "com.mhm.plan",
+    "productName": "MHM Plan",
+    "files": ["main.js", "www/**/*"],
+    "directories": { "output": "dist" },
+    "win": { "icon": "build/icon.png", "target": ["portable", "nsis"] },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "artifactName": "MHM-Plan-Setup.exe",
+      "unicode": true
+    },
+    "portable": { "artifactName": "MHM-Plan-Portable.exe" }
+  }
+}

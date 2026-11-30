@@ -1,0 +1,6 @@
+{
+  "appId": "com.mhm.plan",
+  "appName": "MHM Plan",
+  "webDir": "www",
+  "android": { "allowMixedContent": false }
+}

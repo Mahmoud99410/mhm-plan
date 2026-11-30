@@ -1,0 +1,16 @@
+// Copies browser builds of the libraries into www/lib (runs after npm install)
+const fs = require('fs');
+const path = require('path');
+const nm = p => path.join(__dirname, '..', 'node_modules', p);
+const out = path.join(__dirname, '..', 'www', 'lib');
+const files = {
+  'three.module.min.js': 'three/build/three.module.min.js',
+  'OrbitControls.js': 'three/examples/jsm/controls/OrbitControls.js',
+  'jspdf.umd.min.js': 'jspdf/dist/jspdf.umd.min.js',
+};
+for (const [dst, src] of Object.entries(files)) {
+  const to = path.join(out, dst);
+  fs.mkdirSync(path.dirname(to), { recursive: true });
+  fs.copyFileSync(nm(src), to);
+}
+console.log(`copied ${Object.keys(files).length} library files to www/lib`);
