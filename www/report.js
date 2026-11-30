@@ -97,21 +97,24 @@
     this.pages.forEach((c, i) => { const ctx = c.getContext('2d'); ctx.font = '16px ' + FONT; ctx.fillStyle = '#94a3b8'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(t('page') + ' ' + (i + 1) + ' / ' + n, PW / 2, PH - 34); });
   };
 
-  function planCanvas(rooms, w, h, unit, t) {
+  function planCanvas(rooms, w, h, unit, t, opt) {
+    opt = opt || CUR;
     const c = document.createElement('canvas'); c.width = w; c.height = h; const ctx = c.getContext('2d');
     const v = D.fitView(rooms, w, h, 90);
     D.drawGrid(ctx, v, w, h, D.PAL.light, 10);
-    D.drawRooms(ctx, v, rooms, { pal: D.PAL.light, unit, fontScale: 1.5 });
+    D.drawRooms(ctx, v, rooms, { pal: D.PAL.light, unit, fontScale: 1.5, colColor: opt.colColor, colMode: opt.colMode, colSize: opt.colSize });
     void t; return c;
   }
   const loadImg = url => new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = url; });
 
+  let CUR = {};
   async function build(P, ctx) {
     const { S, t, orderedOpenings, codesFor } = ctx;
+    CUR = S;
     const rtl = S.lang === 'ar', unit = S.unit, o = P.pdf;
     const rooms = P.rooms.filter(r => o.rooms[r.id] !== false);
     const doc = new Doc(rtl, P.name);
-    const o3 = { walls: true, windows: o.windows, doors: o.doors, columns: o.columns, labels: o.labels, ceiling: false, columnSize: S.columnSize };
+    const o3 = { walls: true, windows: o.windows, doors: o.doors, columns: o.columns, labels: o.labels, ceiling: false, columnSize: S.colSize, colColor: S.colColor, colMode: S.colMode };
     const has3d = !!(root.View3D && root.View3D.render);
     const tick = () => new Promise(r => setTimeout(r, 0));
 
@@ -124,7 +127,7 @@
       const sums = rooms.map(r => ({ r, s: Q.roomSummary(r) }));
       doc.stats([[t('roomsCount'), String(rooms.length)], [t('totalNet'), G.fmtNum(sums.reduce((a, x) => a + x.s.net, 0)) + ' m²'], [t('totalGross'), G.fmtNum(sums.reduce((a, x) => a + x.s.gross, 0)) + ' m²']]);
       doc.table([{ label: t('roomName'), w: 3 }, { label: t('roomType'), w: 2 }, { label: t('net') + ' m²', w: 2, num: 1 }, { label: 'm² ' + t('gross').split(' ')[0], w: 2, num: 1 }, { label: t('perimeter') + ' m', w: 2, num: 1 }, { label: t('height'), w: 2, num: 1 }, { label: t('wallsArea') + ' m²', w: 2, num: 1 }],
-        sums.map(({ r, s }) => [r.name, t('t_' + r.type), G.fmtNum(s.net), G.fmtNum(s.gross), G.fmtNum(s.perimeter), G.fmtLen(r.height, unit), G.fmtNum(s.wallsNet)]));
+        sums.map(({ r, s }) => [r.name, (ctx.typeLabel ? ctx.typeLabel(r.type) : r.type), G.fmtNum(s.net), G.fmtNum(s.gross), G.fmtNum(s.perimeter), G.fmtLen(r.height, unit), G.fmtNum(s.wallsNet)]));
     }
     if (o.house && rooms.length) { doc.ensure(1040); doc.heading(t('optHouse'), 2); doc.image(planCanvas(rooms, 1100, 900, unit, t), 1100, 900); }
     if (o.house3d && has3d && rooms.length) { await tick(); doc.ensure(860); doc.heading(t('optHouse3d'), 2); const img = await loadImg(root.View3D.render(rooms, o3, 1100, 720)); doc.image(img, 1100, 720); }
@@ -133,7 +136,7 @@
     for (const r of rooms) {
       await tick();
       doc.newPage();
-      doc.heading(r.name + ' — ' + t('t_' + r.type), 1);
+      doc.heading(r.name + ' — ' + (ctx.typeLabel ? ctx.typeLabel(r.type) : r.type), 1);
       const s = Q.roomSummary(r);
       doc.stats([[t('net'), G.fmtNum(s.net) + ' m²'], [t('gross').split('(')[0], G.fmtNum(s.gross) + ' m²'], [t('perimeter'), G.fmtNum(s.perimeter) + ' m'],
         [t('height'), G.fmtLen(r.height, unit)], [t('wallT'), G.fmtLen(r.wallT, unit)], [t('wallsArea'), G.fmtNum(s.wallsNet) + ' m²']]);

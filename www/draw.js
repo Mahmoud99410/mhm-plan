@@ -3,6 +3,7 @@
   'use strict';
   const G = root.Geom;
 
+  const COLS = ['#f59e0b', '#22c55e', '#3b82f6', '#ef4444', '#a855f7', '#14b8a6', '#ec4899', '#eab308', '#6366f1', '#f97316'];
   const PAL = {
     dark: { bg: '#0b1220', grid: '#162034', grid2: '#1e2b45', wall: '#cbd5e1', wallSel: '#38bdf8', floor: 'rgba(56,189,248,0.06)', floorSel: 'rgba(56,189,248,0.16)',
       text: '#e2e8f0', dim: '#fbbf24', label: '#f472b6', win: '#7dd3fc', door: '#fb923c', muted: '#94a3b8' },
@@ -76,6 +77,24 @@
       // openings
       if (opts.openings !== false) drawOpenings(ctx, v, r, pal);
     }
+    // columns at every corner (to scale, uniform or distinct colours)
+    if (opts.columns !== false) {
+      let gi = 0;
+      for (const r of rooms) {
+        const t = r.wallT || 0, outer = G.offsetPoly(r.corners, t), W = G.walls(r);
+        r.corners.forEach((p, i) => {
+          const q = outer[i] || p, c = { x: (p.x + q.x) / 2, y: (p.y + q.y) / 2 };
+          const size = Math.max(t, opts.colSize || 30), w = W[i], ang = Math.atan2(w.b.y - w.a.y, w.b.x - w.a.x);
+          const sc = toS(v, c), half = size * v.scale / 2;
+          ctx.save(); ctx.translate(sc.x, sc.y); ctx.rotate(-ang);
+          ctx.fillStyle = opts.colMode === 'distinct' ? COLS[gi % COLS.length] : (opts.colColor || '#f59e0b');
+          ctx.fillRect(-half, -half, half * 2, half * 2);
+          ctx.lineWidth = 1.5; ctx.strokeStyle = 'rgba(0,0,0,0.55)'; ctx.strokeRect(-half, -half, half * 2, half * 2);
+          ctx.beginPath(); ctx.moveTo(-half, -half); ctx.lineTo(half, half); ctx.moveTo(half, -half); ctx.lineTo(-half, half); ctx.strokeStyle = 'rgba(0,0,0,0.25)'; ctx.stroke();
+          ctx.restore(); gi++;
+        });
+      }
+    }
     // labels: corners, wall lengths, names
     for (const r of rooms) {
       const t = r.wallT || 0, W = G.walls(r), sel = r.id === opts.selectedId;
@@ -93,13 +112,13 @@
         });
       }
       if (opts.labels !== false) {
-        const inner = G.offsetPoly(r.corners, -(16 / v.scale) * fs);
+        const inner = G.offsetPoly(r.corners, -(20 / v.scale) * fs);
         r.corners.forEach((p, i) => {
           const s = toS(v, inner[i] || p);
-          ctx.beginPath(); ctx.arc(s.x, s.y, 9 * fs, 0, Math.PI * 2); ctx.fillStyle = pal.label; ctx.fill();
-          ctx.fillStyle = '#fff'; ctx.font = 'bold ' + F(10); ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+          ctx.beginPath(); ctx.arc(s.x, s.y, 11 * fs, 0, Math.PI * 2); ctx.fillStyle = pal.label; ctx.fill();
+          ctx.fillStyle = '#fff'; ctx.font = 'bold ' + F(12); ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
           ctx.fillText(r.labels[i], s.x, s.y + 0.5);
-          if (sel && opts.handles) { const c = toS(v, p); ctx.beginPath(); ctx.arc(c.x, c.y, 7, 0, Math.PI * 2); ctx.strokeStyle = pal.wallSel; ctx.lineWidth = 2; ctx.fillStyle = pal.bg; ctx.fill(); ctx.stroke(); }
+          if (sel && opts.handles) { const c = toS(v, p); ctx.beginPath(); ctx.arc(c.x, c.y, 10, 0, Math.PI * 2); ctx.strokeStyle = pal.wallSel; ctx.lineWidth = 3; ctx.fillStyle = pal.bg; ctx.fill(); ctx.stroke(); }
         });
       }
       if (opts.names !== false) {
@@ -203,5 +222,5 @@
     ctx.font = Math.round(10 * fs) + 'px system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'bottom'; ctx.fillText(text, 0, 0); ctx.restore();
   }
 
-  root.Draw = { PAL, toS, toW, bounds, fitView, drawGrid, drawRooms, drawElevation, pill };
+  root.Draw = { PAL, COLS, toS, toW, bounds, fitView, drawGrid, drawRooms, drawElevation, pill };
 })(window);

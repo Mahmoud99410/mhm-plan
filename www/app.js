@@ -20,15 +20,21 @@
     set(k, v) { try { localStorage.setItem('mhmplan.' + k, JSON.stringify(v)); } catch (e) { toast('Storage error'); } },
     del(k) { try { localStorage.removeItem('mhmplan.' + k); } catch (e) { /* ignore */ } },
   };
-  const S = Object.assign({ lang: 'ar', theme: 'dark', inputMode: 'auto', unit: 'cm', grid: 5, defH: 300, defT: 15, currency: 'JOD', columnSize: 30 }, LS.get('settings', {}));
+  const S = Object.assign({ lang: 'ar', theme: 'system', inputMode: 'auto', unit: 'cm', grid: 5, defH: 300, defT: 15, currency: 'JOD',
+    colColor: '#f59e0b', colMode: 'uniform', colSize: 40, winW: 120, winH: 130, winSill: 100, doorW: 90, doorH: 210, types: [], calcDefaults: null }, LS.get('settings', {}));
+  const darkMQ = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
+  const themeEff = () => S.theme === 'system' ? (darkMQ && !darkMQ.matches ? 'light' : 'dark') : S.theme;
+  const BUILTIN_TYPES = ['room', 'bedroom', 'master', 'kids', 'living', 'guest', 'hall', 'dining', 'kitchen', 'bath', 'office', 'corridor', 'storage', 'laundry', 'balcony', 'garage', 'stairs', 'other'];
+  function typeLabel(id) { if (BUILTIN_TYPES.includes(id)) return t('t_' + id); const c = (S.types || []).find(x => x.id === id); return c ? c.name : (id || ''); }
+  function typeOptions(selId) { return BUILTIN_TYPES.map(x => ({ id: x, name: t('t_' + x) })).concat(S.types || []).map(o => `<option value="${esc(o.id)}" ${o.id === selId ? 'selected' : ''}>${esc(o.name)}</option>`).join(''); }
   I18n.set(S.lang);
 
   function newProject(name) {
     return {
-      id: uid(), name: name || t('untitled'), created: Date.now(), updated: Date.now(), nextLabel: 0, rooms: [], calc: Q.defaults(),
-      v3: { roomId: '', walls: true, windows: true, doors: true, columns: false, ceiling: false, labels: true },
+      id: uid(), name: name || t('untitled'), created: Date.now(), updated: Date.now(), nextLabel: 0, rooms: [], calc: S.calcDefaults ? deepMerge(Q.defaults(), clone(S.calcDefaults)) : Q.defaults(),
+      v3: { roomId: '', walls: true, windows: true, doors: true, columns: true, ceiling: false, labels: true },
       pdf: { summary: true, house: true, roomPlans: true, room3d: true, house3d: true, elev: true, allElev: false, openTable: true, qty: true, cost: true,
-        windows: true, doors: true, columns: false, labels: true, rooms: {} },
+        windows: true, doors: true, columns: true, labels: true, rooms: {} },
     };
   }
   function migrate(p) {
@@ -110,7 +116,7 @@
   let roomView = null; // rooms tab: room id in detail
   function applyChrome() {
     document.documentElement.lang = I18n.lang; document.documentElement.dir = I18n.rtl ? 'rtl' : 'ltr';
-    document.body.className = 'theme-' + S.theme;
+    document.body.className = 'theme-' + themeEff();
     $('#projName').textContent = P.name;
     $$('[data-tab]').forEach(b => { b.classList.toggle('on', b.dataset.tab === tab); const l = b.querySelector('.tl'); if (l) l.textContent = t(b.dataset.label); });
     $$('.page').forEach(p => p.classList.toggle('on', p.id === 'page-' + tab));
@@ -152,9 +158,9 @@
   // ---------------- PLAN (2D canvas) ----------------
   const cv = () => $('#planCanvas');
   let view = { scale: 1, ox: 0, oy: 0 }, planFit = true, cw = 0, ch = 0, dpr = 1;
-  let mode = 'select', drawPts = [], preview = null, snapOn = true, dimsOn = true;
+  let mode = 'select', drawPts = [], preview = null, snapOn = true, dimsOn = true, tapAdd = true;
   let hits = [];
-  const pal = () => D.PAL[S.theme] || D.PAL.dark;
+  const pal = () => D.PAL[themeEff()] || D.PAL.dark;
 
   function resizePlan() {
     const c = cv(); if (!c) return; const r = c.parentElement.getBoundingClientRect();
@@ -167,38 +173,45 @@
     const c = cv(); if (!c || tab !== 'plan') return;
     const ctx = c.getContext('2d'); ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     D.drawGrid(ctx, view, cw, ch, pal(), S.grid);
-    hits = [];
-    D.drawRooms(ctx, view, P.rooms, { pal: pal(), selectedId: sel, dims: dimsOn, unit: S.unit, hit: hits, handles: mode === 'select' });
-    // drawing in progress
-    if (mode === 'draw' && drawPts.length) {
-      const p = pal();
-      ctx.strokeStyle = p.wallSel; ctx.lineWidth = 3; ctx.beginPath();
+    hits = []; drawHits = [];
+    D.drawRooms(ctx, view, P.rooms, { pal: pal(), selectedId: sel, dims: dimsOn, unit: S.unit, hit: hits, handles: mode === 'select',
+      colColor: S.colColor, colMode: S.colMode, colSize: S.colSize });
+    if (mode !== 'draw') return;
+    const p = pal();
+    if (drawPts.length) {
+      ctx.strokeStyle = p.wallSel; ctx.lineWidth = 4; ctx.lineJoin = 'round'; ctx.beginPath();
       drawPts.forEach((q, i) => { const s = D.toS(view, q); i ? ctx.lineTo(s.x, s.y) : ctx.moveTo(s.x, s.y); });
       if (preview) { const s = D.toS(view, preview); ctx.lineTo(s.x, s.y); }
       ctx.stroke();
-      drawPts.forEach((q, i) => { const s = D.toS(view, q); ctx.beginPath(); ctx.arc(s.x, s.y, i === 0 ? 9 : 6, 0, 7); ctx.fillStyle = i === 0 ? p.label : p.wallSel; ctx.fill();
-        ctx.fillStyle = '#fff'; ctx.font = 'bold 10px system-ui'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(G.letter(P.nextLabel + i), s.x, s.y); });
-      for (let i = 1; i < drawPts.length; i++) segLabel(ctx, drawPts[i - 1], drawPts[i]);
+      if (drawPts.length >= 3 && !preview) { const a = D.toS(view, drawPts[drawPts.length - 1]), b = D.toS(view, drawPts[0]); ctx.setLineDash([6, 6]); ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke(); ctx.setLineDash([]); }
+      for (let i = 1; i < drawPts.length; i++) { const box = segLabel(ctx, drawPts[i - 1], drawPts[i]); if (box) drawHits.push({ seg: i, box }); }
       if (preview) segLabel(ctx, drawPts[drawPts.length - 1], preview, true);
-    } else if (mode === 'draw' && preview) {
-      const s = D.toS(view, preview); ctx.beginPath(); ctx.arc(s.x, s.y, 6, 0, 7); ctx.fillStyle = pal().wallSel; ctx.fill();
-    }
+      drawPts.forEach((q, i) => {
+        const s = D.toS(view, q), col = S.colMode === 'distinct' ? D.COLS[(P.nextLabel + i) % D.COLS.length] : S.colColor;
+        ctx.fillStyle = col; ctx.fillRect(s.x - 12, s.y - 12, 24, 24); ctx.strokeStyle = 'rgba(0,0,0,.6)'; ctx.lineWidth = 1.5; ctx.strokeRect(s.x - 12, s.y - 12, 24, 24);
+        ctx.fillStyle = '#111827'; ctx.font = 'bold 12px system-ui'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(G.letter(P.nextLabel + i), s.x, s.y + 0.5);
+        if (i === 0 && drawPts.length >= 3) { ctx.beginPath(); ctx.arc(s.x, s.y, 20, 0, 7); ctx.strokeStyle = p.label; ctx.lineWidth = 2.5; ctx.stroke(); }
+      });
+    } else if (preview) { const s = D.toS(view, preview); ctx.fillStyle = S.colColor; ctx.fillRect(s.x - 10, s.y - 10, 20, 20); }
   }
+  let drawHits = [];
   function segLabel(ctx, a, b, live) {
-    const L = G.dist(a, b); if (L < 1) return;
+    const L = G.dist(a, b); if (L < 1) return null;
     const s = D.toS(view, { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
     const ang = Math.round(Math.atan2(b.y - a.y, b.x - a.x) * 180 / Math.PI);
-    D.pill(ctx, fmtL(L) + (live ? '  ∠' + ang + '°' : ''), s.x, s.y - 14, '#111827', pal().dim, 'bold 12px system-ui');
+    return D.pill(ctx, (live ? '' : '✎ ') + fmtL(L) + (live ? '  ∠' + ang + '°' : ''), s.x, s.y - 16, '#111827', pal().dim, 'bold 13px system-ui');
   }
 
+  const DIRS = [['↖', 135], ['↑', 90], ['↗', 45], ['←', 180], ['', null], ['→', 0], ['↙', 225], ['↓', 270], ['↘', 315]];
   function renderPlanUI() {
+    $('#planTools').classList.toggle('wrap', mode === 'draw');
     $('#planTools').innerHTML = mode === 'draw' ? `
-      <button class="tb" data-a="cancelDraw">✕ ${t('cancel')}</button>
-      <button class="tb" data-a="undoPt">↶</button>
-      <span class="grow"></span>
-      <input class="len mini" id="segLen" inputmode="decimal" placeholder="${t('nextLen')}">
-      <button class="tb pri" data-a="addSeg">${t('add')}</button>
-      <button class="tb pri" data-a="finishDraw">✓ ${t('finish')}</button>` : `
+      <div class="drawbar">
+        <div class="row nomg"><button class="tb" data-a="cancelDraw">✕ ${t('cancel')}</button><button class="tb" data-a="undoPt" ${drawPts.length ? '' : 'disabled'}>↶</button><button class="tb ${tapAdd ? 'on' : ''}" data-a="tapAdd">👆 ${t('tapAdd')}</button>
+          <span class="grow"></span><button class="tb pri" data-a="finishDraw" ${drawPts.length >= 3 ? '' : 'disabled'}>✓ ${t('finish')}</button></div>
+        <div class="row nomg"><label class="fld nomg seglen"><input class="len" id="segLen" inputmode="decimal" placeholder="${t('nextLen')}"><small class="hint"></small></label>
+          <div class="dpad" dir="ltr">${DIRS.map(([s, a]) => a == null ? '<span class="dc">⌖</span>' : `<button class="tb" data-dir="${a}">${s}</button>`).join('')}</div></div>
+      </div>` : `
       <button class="tb pri" data-a="newRoom">＋ ${t('addRoom')}</button>
       <button class="tb" data-a="startDraw">✎ ${t('draw')}</button>
       <button class="tb" data-a="undo" ${undoStack.length ? '' : 'disabled'}>↶</button>
@@ -206,72 +219,124 @@
       <button class="tb" data-a="fit">⤢</button>
       <button class="tb ${snapOn ? 'on' : ''}" data-a="snap">🧲</button>
       <button class="tb ${dimsOn ? 'on' : ''}" data-a="dims">📏</button>`;
-    $('#planHint').textContent = mode === 'draw' ? t('drawHint') : t('selectHint');
+    $('#planHint').textContent = mode === 'draw' ? t('drawHint2') : t('selectHint2');
     const r = sel && room(sel);
-    $('#selPanel').innerHTML = r && mode === 'select' ? `<div class="selbar"><b>${esc(r.name)}</b><span>${G.fmtNum(G.area(r.corners) / 10000)} m² · ${t('height')}: ${fmtL(r.height)}</span>
+    $('#selPanel').innerHTML = r && mode === 'select' ? `<div class="selbar"><b>${esc(r.name)}</b><span>${typeLabel(r.type)} · ${G.fmtNum(G.area(r.corners) / 10000)} m² · ↕ ${fmtL(r.height)}</span>
       <span class="grow"></span><button class="tb" data-a="roomDetails">☰ ${t('details')}</button><button class="tb" data-a="room3d">🧊 3D</button><button class="tb danger" data-a="delRoom">🗑</button></div>` : '';
-    requestAnimationFrame(drawPlan);
+    requestAnimationFrame(() => { resizePlan(); drawPlan(); });
+  }
+
+  // ---- hit tests (world coords) ----
+  function opQuad(r, op) {
+    const w = G.walls(r)[op.wall]; if (!w) return null;
+    const u = { x: (w.b.x - w.a.x) / w.length, y: (w.b.y - w.a.y) / w.length }, n = G.outward(w.a, w.b), t0 = r.wallT || 0;
+    const p0 = { x: w.a.x + u.x * op.right, y: w.a.y + u.y * op.right }, p1 = { x: p0.x + u.x * op.width, y: p0.y + u.y * op.width };
+    const pad = 12 / view.scale;
+    return [{ x: p0.x - n.x * pad, y: p0.y - n.y * pad }, { x: p1.x - n.x * pad, y: p1.y - n.y * pad }, { x: p1.x + n.x * (t0 + pad), y: p1.y + n.y * (t0 + pad) }, { x: p0.x + n.x * (t0 + pad), y: p0.y + n.y * (t0 + pad) }];
+  }
+  function hitOpening(w) {
+    for (const r of [...P.rooms].reverse()) for (const op of r.openings) { const q = opQuad(r, op); if (q && G.pointInPoly(w, q)) return { r, op }; }
+    return null;
+  }
+  function hitWall(w) {
+    const tol = 14 / view.scale;
+    let best = null;
+    for (const r of [...P.rooms].reverse()) G.walls(r).forEach((wl, i) => {
+      const u = { x: (wl.b.x - wl.a.x) / wl.length, y: (wl.b.y - wl.a.y) / wl.length }, n = G.outward(wl.a, wl.b);
+      const dx = w.x - wl.a.x, dy = w.y - wl.a.y, along = dx * u.x + dy * u.y, across = dx * n.x + dy * n.y;
+      if (along < 0 || along > wl.length) return;
+      if (across < -tol || across > (r.wallT || 0) + tol) return;
+      const d = Math.abs(across - (r.wallT || 0) / 2);
+      if (!best || d < best.d) best = { r, wall: i, d, along };
+    });
+    return best;
   }
 
   // pointer handling
   const ptrs = new Map(); let gesture = null;
   function local(e) { const r = cv().getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; }
-  function snapPoint(w, from) {
-    // snap to existing corners first (px radius)
-    const R = 14 / view.scale;
-    if (mode === 'draw' && drawPts.length >= 3 && G.dist(w, drawPts[0]) < R * 1.4) return { p: { x: drawPts[0].x, y: drawPts[0].y }, close: true };
+  function snapPoint(w, from, skipIdx) {
+    const R = 16 / view.scale;
     for (const r of P.rooms) for (const c of r.corners) if (G.dist(w, c) < R) return { p: { x: c.x, y: c.y } };
     if (!snapOn) return { p: { x: G.r2(w.x), y: G.r2(w.y) } };
-    if (from) return { p: G.snapFrom(from, w, S.grid, true) };
+    if (from) {
+      const p = G.snapFrom(from, w, S.grid, true);
+      // also align with the first point so closing is exact
+      if (drawPts.length >= 2 && skipIdx == null) { const f = drawPts[0]; if (Math.abs(p.x - f.x) * view.scale < 10) p.x = f.x; if (Math.abs(p.y - f.y) * view.scale < 10) p.y = f.y; }
+      return { p };
+    }
     return { p: G.snapGrid(w, S.grid) };
   }
+  const inBox = (s, b) => s.x >= b.x - 6 && s.x <= b.x + b.w + 6 && s.y >= b.y - 6 && s.y <= b.y + b.h + 6;
   function onDown(e) {
     cv().setPointerCapture(e.pointerId);
     ptrs.set(e.pointerId, local(e));
-    if (ptrs.size === 2) { const [a, b] = [...ptrs.values()]; gesture = { type: 'pinch', d: Math.hypot(a.x - b.x, a.y - b.y), m: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }, v: Object.assign({}, view) }; preview = mode === 'draw' ? preview : null; return; }
+    if (ptrs.size === 2) { const [a, b] = [...ptrs.values()]; gesture = { type: 'pinch', d: Math.hypot(a.x - b.x, a.y - b.y), m: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }, v: Object.assign({}, view) }; preview = null; drawPlan(); return; }
     if (ptrs.size > 2) return;
     const s = local(e), w = D.toW(view, s);
-    if (mode === 'draw') { gesture = { type: 'place', s }; preview = snapPoint(w, drawPts[drawPts.length - 1]).p; drawPlan(); return; }
-    // select mode
+    if (mode === 'draw') {
+      // 1) yellow length label → edit that side
+      const dh = drawHits.find(h => inBox(s, h.box));
+      if (dh) { gesture = { type: 'segTap', seg: dh.seg, s }; return; }
+      // 2) existing point → drag it (tap on first point closes)
+      const k = drawPts.findIndex(q => { const qs = D.toS(view, q); return Math.hypot(qs.x - s.x, qs.y - s.y) < 22; });
+      if (k >= 0) { gesture = { type: 'dpoint', k, s, moved: false, orig: Object.assign({}, drawPts[k]) }; return; }
+      // 3) empty space → place a new point (drag to aim before releasing)
+      if (!tapAdd) { gesture = { type: 'pan', s, v: Object.assign({}, view), moved: false }; return; }
+      gesture = { type: 'place', s }; preview = snapPoint(w, drawPts[drawPts.length - 1]).p; drawPlan(); return;
+    }
     const r = sel && room(sel);
     if (r) {
-      const k = r.corners.findIndex(c => { const cs = D.toS(view, c); return Math.hypot(cs.x - s.x, cs.y - s.y) < 18; });
+      const k = r.corners.findIndex(c => { const cs = D.toS(view, c); return Math.hypot(cs.x - s.x, cs.y - s.y) < 20; });
       if (k >= 0) { gesture = { type: 'corner', k, s, before: snap(), moved: false }; return; }
     }
-    const h = hits.find(b => s.x >= b.box.x - 4 && s.x <= b.box.x + b.box.w + 4 && s.y >= b.box.y - 4 && s.y <= b.box.y + b.box.h + 4);
+    const h = hits.find(b => inBox(s, b.box));
     if (h) { gesture = { type: 'dimTap', h, s }; return; }
+    const ho = hitOpening(w);
+    if (ho) { sel = ho.r.id; const wl = G.walls(ho.r)[ho.op.wall]; const u = { x: (wl.b.x - wl.a.x) / wl.length, y: (wl.b.y - wl.a.y) / wl.length };
+      gesture = { type: 'op', s, r: ho.r, op: ho.op, grab: ((w.x - wl.a.x) * u.x + (w.y - wl.a.y) * u.y) - ho.op.right, before: snap(), moved: false }; return; }
+    const hw = hitWall(w);
+    if (hw) { gesture = { type: 'wallTap', s, hw }; return; }
     const hitRoom = [...P.rooms].reverse().find(rr => G.pointInPoly(w, rr.corners));
     if (hitRoom) { sel = hitRoom.id; gesture = { type: 'room', s, w0: w, orig: clone(hitRoom.corners), before: snap(), moved: false }; renderPlanUI(); return; }
     gesture = { type: 'pan', s, v: Object.assign({}, view), moved: false };
   }
   function onMove(e) {
-    if (!ptrs.has(e.pointerId)) { if (mode === 'draw' && e.pointerType === 'mouse') { preview = snapPoint(D.toW(view, local(e)), drawPts[drawPts.length - 1]).p; drawPlan(); } return; }
+    if (!ptrs.has(e.pointerId)) { if (mode === 'draw' && e.pointerType === 'mouse' && drawPts.length) { preview = snapPoint(D.toW(view, local(e)), drawPts[drawPts.length - 1]).p; drawPlan(); } return; }
     ptrs.set(e.pointerId, local(e));
     if (!gesture) return;
     if (gesture.type === 'pinch' && ptrs.size >= 2) {
       const [a, b] = [...ptrs.values()]; const d = Math.hypot(a.x - b.x, a.y - b.y), m = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
-      const k = d / (gesture.d || 1), v0 = gesture.v;
-      const sc = Math.max(0.02, Math.min(20, v0.scale * k));
-      const wm = D.toW(v0, gesture.m);
+      const k = d / (gesture.d || 1), v0 = gesture.v, sc = Math.max(0.02, Math.min(20, v0.scale * k)), wm = D.toW(v0, gesture.m);
       view = { scale: sc, ox: m.x - wm.x * sc, oy: m.y + wm.y * sc }; drawPlan(); return;
     }
     const s = local(e), w = D.toW(view, s);
-    const moved = Math.hypot(s.x - gesture.s.x, s.y - gesture.s.y) > 6;
-    if (gesture.type === 'place') { preview = snapPoint(w, drawPts[drawPts.length - 1]).p; drawPlan(); }
-    else if (gesture.type === 'pan') { if (moved) gesture.moved = true; view = { scale: view.scale, ox: gesture.v.ox + s.x - gesture.s.x, oy: gesture.v.oy + s.y - gesture.s.y }; drawPlan(); }
-    else if (gesture.type === 'room' && (moved || gesture.moved)) {
-      gesture.moved = true; const r = room(sel); let dx = w.x - gesture.w0.x, dy = w.y - gesture.w0.y;
+    const moved = Math.hypot(s.x - gesture.s.x, s.y - gesture.s.y) > 8;
+    if (moved) gesture.moved = true;
+    const g = gesture;
+    if (g.type === 'place') { preview = snapPoint(w, drawPts[drawPts.length - 1]).p; drawPlan(); }
+    else if (g.type === 'dpoint' && g.moved) { const prev = drawPts[g.k - 1]; drawPts[g.k] = snapPoint(w, prev, g.k).p; drawPlan(); }
+    else if (g.type === 'pan') { view = { scale: view.scale, ox: g.v.ox + s.x - g.s.x, oy: g.v.oy + s.y - g.s.y }; drawPlan(); }
+    else if (g.type === 'room' && g.moved) {
+      const r = room(sel); let dx = w.x - g.w0.x, dy = w.y - g.w0.y;
       if (snapOn) { dx = Math.round(dx / S.grid) * S.grid; dy = Math.round(dy / S.grid) * S.grid; }
-      r.corners = gesture.orig.map(p => ({ x: G.r2(p.x + dx), y: G.r2(p.y + dy) })); drawPlan();
-    } else if (gesture.type === 'corner' && (moved || gesture.moved)) {
-      gesture.moved = true; const r = room(sel); const n = r.corners.length;
-      let p = snapPoint(w).p;
-      // align with neighbours (keeps right angles easy)
-      for (const nb of [r.corners[(gesture.k + n - 1) % n], r.corners[(gesture.k + 1) % n]]) {
-        if (Math.abs(p.x - nb.x) * view.scale < 10) p.x = nb.x; if (Math.abs(p.y - nb.y) * view.scale < 10) p.y = nb.y;
-      }
-      r.corners[gesture.k] = p; drawPlan();
+      r.corners = g.orig.map(p => ({ x: G.r2(p.x + dx), y: G.r2(p.y + dy) })); drawPlan();
+    } else if (g.type === 'corner' && g.moved) {
+      const r = room(sel), n = r.corners.length; const p = snapPoint(w).p;
+      for (const nb of [r.corners[(g.k + n - 1) % n], r.corners[(g.k + 1) % n]]) { if (Math.abs(p.x - nb.x) * view.scale < 10) p.x = nb.x; if (Math.abs(p.y - nb.y) * view.scale < 10) p.y = nb.y; }
+      r.corners[g.k] = p; drawPlan();
+    } else if (g.type === 'op' && g.moved) {
+      const wl = G.walls(g.r)[g.op.wall], u = { x: (wl.b.x - wl.a.x) / wl.length, y: (wl.b.y - wl.a.y) / wl.length };
+      let right = (w.x - wl.a.x) * u.x + (w.y - wl.a.y) * u.y - g.grab;
+      if (snapOn) right = Math.round(right / S.grid) * S.grid;
+      right = Math.max(0, Math.min(wl.length - g.op.width, right));
+      g.op.right = G.r2(right); g.op.left = G.r2(wl.length - right - g.op.width); if (g.op.auto) { delete g.op.auto.right; delete g.op.auto.left; }
+      drawPlan(); showOpTip(g.r, g.op);
     }
+  }
+  function showOpTip(r, op) {
+    const c = codesFor(r, op);
+    $('#planHint').textContent = `${c.name}:  ${c.right} = ${G.fmtNum(op.right, 1)}  ·  ${c.left} = ${G.fmtNum(op.left, 1)}`;
   }
   function onUp(e) {
     ptrs.delete(e.pointerId);
@@ -280,22 +345,28 @@
     if (g.type === 'pinch') { if (ptrs.size === 0) gesture = null; return; }
     gesture = null;
     if (g.type === 'place' && preview) {
-      const sp = snapPoint(D.toW(view, local(e)), drawPts[drawPts.length - 1]);
-      if (sp.close) { finishDraw(); return; }
+      const p = preview; preview = null;
       const last = drawPts[drawPts.length - 1];
-      if (!last || G.dist(last, sp.p) >= 1) drawPts.push(sp.p);
-      preview = null; renderPlanUI();
-    } else if (g.type === 'pan' && !g.moved) { if (sel) { sel = null; renderPlanUI(); } }
+      if (drawPts.length >= 3 && G.dist(p, drawPts[0]) * view.scale < 22) { finishDraw(); return; }
+      if (!last || G.dist(last, p) >= 1) drawPts.push(p);
+      renderPlanUI();
+    } else if (g.type === 'dpoint') {
+      if (!g.moved) { if (g.k === 0 && drawPts.length >= 3) { finishDraw(); return; } segSheet(g.k); }
+      else renderPlanUI();
+    } else if (g.type === 'segTap') segSheet(g.seg);
+    else if (g.type === 'pan' && !g.moved) { if (sel && mode === 'select') { sel = null; renderPlanUI(); } }
     else if (g.type === 'room') { if (g.moved) { pushBefore(g.before); saveProject(); } renderPlanUI(); }
     else if (g.type === 'corner') {
       if (g.moved) { const r = room(sel); if (G.signedArea(r.corners) < 0) { r.corners = JSON.parse(g.before).rooms.find(x => x.id === sel).corners; toast(t('invalid')); } else { pushBefore(g.before); saveProject(); } }
       renderPlanUI();
     } else if (g.type === 'dimTap') {
-      const r = room(g.h.roomId), w = G.walls(r)[g.h.wall];
-      sel = r.id;
+      const r = room(g.h.roomId), w = G.walls(r)[g.h.wall]; sel = r.id;
       ask(t('wall') + ' ' + w.code, t('editLen'), w.length, v => commit(() => { r.corners = G.setWallLength(r.corners, g.h.wall, v); }), true);
       renderPlanUI();
-    }
+    } else if (g.type === 'op') {
+      if (g.moved) { pushBefore(g.before); saveProject(); renderPlanUI(); toast(t('moveOp')); }
+      else openingForm(g.r, g.op.wall, g.op.kind, g.op);
+    } else if (g.type === 'wallTap') { sel = g.hw.r.id; renderPlanUI(); wallSheet(g.hw.r, g.hw.wall, g.hw.along); }
   }
   function pushBefore(before) { undoStack.push(before); redoStack = []; }
   function onWheel(e) {
@@ -303,35 +374,76 @@
     const sc = Math.max(0.02, Math.min(20, view.scale * k)); view = { scale: sc, ox: s.x - wm.x * sc, oy: s.y + wm.y * sc }; drawPlan();
   }
 
+  // wall tapped in the plan → quick actions
+  function wallSheet(r, i, along) {
+    const w = G.walls(r)[i];
+    sheet(r.name + ' — ' + t('wall') + ' ' + w.code, `<p><b>${fmtL(w.length)}</b> × ${fmtL(r.height)}</p>
+      <div class="row"><button class="btn pri" data-x="window">${t('addWindow')}</button><button class="btn pri" data-x="door">${t('addDoor')}</button>
+      <button class="btn" data-x="len">✎ ${t('editLen')}</button><button class="btn" data-x="elev">▭ ${t('elevation')}</button></div>`, (b, close) => {
+      $$('[data-x]', b).forEach(btn => btn.onclick = () => {
+        close(); const x = btn.dataset.x;
+        if (x === 'elev') elevationSheet(r, i);
+        else if (x === 'len') ask(t('wall') + ' ' + w.code, t('editLen'), w.length, v => commit(() => { r.corners = G.setWallLength(r.corners, i, v); }), true);
+        else openingForm(r, i, x, null, along);
+      });
+    });
+  }
+
+  // edit a drawn side: length + direction (moves all following points)
+  function segSheet(k) {
+    if (k < 1 || k >= drawPts.length) { if (k === 0) toast(t('selectHint2').split('•')[0]); return; }
+    const a = drawPts[k - 1], b0 = drawPts[k];
+    let ang = Math.round(Math.atan2(b0.y - a.y, b0.x - a.x) * 180 / Math.PI); if (ang < 0) ang += 360;
+    sheet(t('editSeg') + ' ' + G.letter(P.nextLabel + k - 1) + G.letter(P.nextLabel + k), `
+      ${lenField(t('length'), G.dist(a, b0), 'id="sgL"')}
+      <p class="muted">${t('direction')}</p>
+      <div class="dpad big" dir="ltr">${DIRS.map(([s, d]) => d == null ? '<span class="dc">⌖</span>' : `<button class="tb ${d === ang ? 'on' : ''}" data-d="${d}">${s}</button>`).join('')}</div>
+      ${numField(t('angleDeg'), ang, 'id="sgA"')}
+      <div class="row"><button class="btn danger" id="sgDel">🗑 ${t('delPoint')}</button><span class="grow"></span><button class="btn" data-close>${t('cancel')}</button><button class="btn pri" id="sgOk">${t('apply')}</button></div>`, (b, close) => {
+      $$('[data-d]', b).forEach(btn => btn.onclick = () => { $('#sgA', b).value = btn.dataset.d; $$('[data-d]', b).forEach(x => x.classList.toggle('on', x === btn)); });
+      $('#sgDel', b).onclick = () => { drawPts.splice(k, 1); close(); renderPlanUI(); };
+      $('#sgOk', b).onclick = () => {
+        const L = parse($('#sgL', b).value), A = parseFloat($('#sgA', b).value);
+        if (!(L > 0) || !isFinite(A)) { toast(t('invalid')); return; }
+        const nb = { x: G.r2(a.x + Math.cos(A * Math.PI / 180) * L), y: G.r2(a.y + Math.sin(A * Math.PI / 180) * L) };
+        const dx = nb.x - b0.x, dy = nb.y - b0.y;
+        for (let j = k; j < drawPts.length; j++) drawPts[j] = { x: G.r2(drawPts[j].x + dx), y: G.r2(drawPts[j].y + dy) };
+        close(); renderPlanUI();
+      };
+    });
+  }
+
   function finishDraw() {
     if (drawPts.length < 3) { toast(t('tooFew')); return; }
     const pts = drawPts.slice(); mode = 'select'; drawPts = []; preview = null;
-    roomForm(null, { corners: pts });
+    renderPlanUI(); roomForm(null, { corners: pts });
   }
-  function addSegment() {
+  // typed length + arrow direction
+  function addSegment(dirDeg) {
     const inp = $('#segLen'); const L = parse(inp.value);
-    if (!(L > 0)) { toast(t('invalid')); return; }
+    if (!(L > 0)) { toast(t('typeLenFirst')); inp.focus(); return; }
     if (!drawPts.length) drawPts.push(freeOrigin());
     const last = drawPts[drawPts.length - 1];
-    let ang = 0;
-    if (preview && G.dist(last, preview) > 1) ang = Math.atan2(preview.y - last.y, preview.x - last.x);
-    else if (drawPts.length >= 2) { const p = drawPts[drawPts.length - 2]; ang = Math.atan2(last.y - p.y, last.x - p.x) + Math.PI / 2; }
-    drawPts.push({ x: G.r2(last.x + Math.cos(ang) * L), y: G.r2(last.y + Math.sin(ang) * L) });
-    preview = null; inp.value = ''; renderPlanUI(); setTimeout(() => { const i = $('#segLen'); if (i) i.focus(); }, 30);
+    let ang = dirDeg;
+    if (ang == null) { if (drawPts.length >= 2) { const p = drawPts[drawPts.length - 2]; ang = Math.atan2(last.y - p.y, last.x - p.x) * 180 / Math.PI + 90; } else ang = 0; }
+    const np = { x: G.r2(last.x + Math.cos(ang * Math.PI / 180) * L), y: G.r2(last.y + Math.sin(ang * Math.PI / 180) * L) };
+    if (drawPts.length >= 3 && G.dist(np, drawPts[0]) < 1) { finishDraw(); return; }
+    drawPts.push(np);
+    preview = null; inp.value = ''; renderPlanUI();
+    requestAnimationFrame(() => { fitIfOut(np); const i = $('#segLen'); if (i) i.focus(); });
   }
-
+  function fitIfOut(p) { const s = D.toS(view, p); if (s.x < 30 || s.y < 30 || s.x > cw - 30 || s.y > ch - 30) { view = D.fitView([{ corners: drawPts.length >= 2 ? drawPts : [p, { x: p.x + 100, y: p.y + 100 }], wallT: 0 }].concat(P.rooms), cw, ch, 80); drawPlan(); } }
   // place a new room to the right of existing ones
   function freeOrigin() { if (!P.rooms.length) return { x: 0, y: 0 }; const b = D.bounds(P.rooms, 0); return { x: Math.ceil((b.x1 + 150) / 10) * 10, y: Math.round(b.y0 / 10) * 10 }; }
 
   // Room form: create (shape templates) or from drawn corners
   function roomForm(existing, drawn) {
-    const types = ['room', 'hall', 'bath', 'kitchen', 'corridor', 'other'];
     const r = existing || { name: t('t_room') + ' ' + (P.rooms.length + 1), type: 'room', height: S.defH, wallT: S.defT };
     let shape = 'rect';
     const seq = [{ len: 400 }, { len: 300 }, { len: 400 }, { len: 300 }];
     const body = () => `
       <label class="fld"><span>${t('roomName')}</span><input id="rfName" value="${esc(r.name)}"></label>
-      <label class="fld"><span>${t('roomType')}</span><select id="rfType">${types.map(x => `<option value="${x}" ${x === r.type ? 'selected' : ''}>${t('t_' + x)}</option>`).join('')}</select></label>
+      <label class="fld"><span>${t('roomType')}</span><select id="rfType">${typeOptions(r.type)}</select></label>
       <div class="g2">${lenField(t('height'), r.height, 'id="rfH"')}${lenField(t('wallT'), r.wallT, 'id="rfT"')}</div>
       ${drawn ? '' : `<div class="seg" id="rfShape">${['rect', 'L', 'walls'].map(s => `<button data-s="${s}" class="${s === shape ? 'on' : ''}">${t('s_' + s)}</button>`).join('')}</div>
       <div id="rfShapeBody">${shapeBody()}</div>`}
@@ -355,7 +467,7 @@
       };
       bind();
       $('#rfOk', b).onclick = () => {
-        const name = $('#rfName', b).value.trim() || t('t_room'), type = $('#rfType', b).value;
+        const type = $('#rfType', b).value, name = $('#rfName', b).value.trim() || typeLabel(type);
         const H = parse($('#rfH', b).value), T = parse($('#rfT', b).value);
         if (!(H > 0) || !(T >= 0)) { toast(t('invalid')); return; }
         let corners;
@@ -399,7 +511,7 @@
       roomView = null;
       el.innerHTML = P.rooms.length ? `<div class="cards">${P.rooms.map(x => {
         const s = Q.roomSummary(x);
-        return `<button class="card" data-room="${x.id}"><b>${esc(x.name)}</b><span class="tag">${t('t_' + x.type)}</span>
+        return `<button class="card" data-room="${x.id}"><b>${esc(x.name)}</b><span class="tag">${esc(typeLabel(x.type))}</span>
           <span>${t('net')}: <b>${G.fmtNum(s.net)} m²</b></span><span class="muted">${x.labels.join(' ')} · ${t('openings')}: ${x.openings.length}</span></button>`;
       }).join('')}</div>` : `<p class="empty">${t('noRooms')}</p>`;
       return;
@@ -410,7 +522,7 @@
         <button class="btn" data-a="room3dFrom">🧊 3D</button><button class="btn danger" data-a="delRoomFrom">🗑</button></div>
       <div class="box">
         <label class="fld"><span>${t('roomName')}</span><input data-rf="name" value="${esc(r.name)}"></label>
-        <label class="fld"><span>${t('roomType')}</span><select data-rf="type">${['room', 'hall', 'bath', 'kitchen', 'corridor', 'other'].map(x => `<option value="${x}" ${x === r.type ? 'selected' : ''}>${t('t_' + x)}</option>`).join('')}</select></label>
+        <label class="fld"><span>${t('roomType')}</span><select data-rf="type">${typeOptions(r.type)}</select></label>
         <div class="g2">${lenField(t('height'), r.height, 'data-rf="height"')}${lenField(t('wallT'), r.wallT, 'data-rf="wallT"')}</div>
       </div>
       <div class="stats">
@@ -452,10 +564,25 @@
   }
 
   // Opening editor with live validation and elevation preview
-  function openingForm(r, wall, kind, op) {
+  // smart defaults for a new opening: user's default sizes, placed where the wall was tapped (or centred), avoiding other openings
+  function openingDefaults(r, wall, kind, along) {
+    const L = G.walls(r)[wall].length, H = r.height;
+    let width = Math.min(kind === 'door' ? S.doorW : S.winW, Math.max(10, L - 10));
+    let height = kind === 'door' ? Math.min(S.doorH, H - 5) : S.winH, bottom = kind === 'door' ? 0 : S.winSill;
+    if (bottom + height > H - 5) { height = Math.max(20, H - 5 - bottom); }
+    let right = along != null ? along - width / 2 : (L - width) / 2;
+    const busy = (r.openings || []).filter(o => o.wall === wall).sort((a, b) => a.right - b.right);
+    const clash = x => busy.some(o => o.right < x + width - 0.5 && o.right + o.width > x + 0.5);
+    right = Math.max(0, Math.min(L - width, right));
+    if (clash(right)) { const cands = [0].concat(busy.map(o => o.right + o.width + 20)).filter(x => x + width <= L && !clash(x)); if (cands.length) right = cands.sort((a, b) => Math.abs(a - right) - Math.abs(b - right))[0]; }
+    right = Math.round(right / Math.max(1, S.grid)) * Math.max(1, S.grid);
+    right = Math.max(0, Math.min(L - width, right));
+    return { right: G.r2(right), width, left: NaN, top: NaN, height, bottom, auto: {} };
+  }
+  function openingForm(r, wall, kind, op, along) {
     const editing = !!op;
     const W = () => G.walls(r)[cur.wall];
-    const cur = editing ? clone(op) : { id: uid(), kind, wall, right: NaN, width: kind === 'door' ? 90 : 120, left: NaN, top: NaN, height: kind === 'door' ? 210 : 130, bottom: kind === 'door' ? 0 : NaN, auto: {} };
+    const cur = editing ? clone(op) : Object.assign({ id: uid(), kind, wall }, openingDefaults(r, wall, kind, along));
     // fields that were auto-computed stay empty (shown as placeholder)
     const val = k => (cur.auto && cur.auto[k]) ? NaN : cur[k];
     const nameFor = () => { const tmp = Object.assign({}, cur); const list = orderedOpenings(r, cur.wall).filter(o => o.kind === cur.kind && o.id !== cur.id); const n = editing && op.wall === cur.wall ? orderedOpenings(r, cur.wall).filter(o => o.kind === cur.kind).findIndex(o => o.id === cur.id) + 1 : list.length + 1; return G.openingCodes(cur.kind, W().code, n || 1); };
@@ -500,8 +627,8 @@
         $('#ofOk', b).disabled = !solved.ok;
       };
       const rebind = () => {
-        $$('#ofKind button', b).forEach(btn => btn.onclick = () => { Object.assign(cur, read()); cur.auto = {}; cur.kind = btn.dataset.k; refresh(); });
-        $('#ofWall', b).onchange = e => { Object.assign(cur, read()); cur.auto = {}; cur.wall = +e.target.value; refresh(); };
+        $$('#ofKind button', b).forEach(btn => btn.onclick = () => { cur.kind = btn.dataset.k; if (!editing) Object.assign(cur, openingDefaults(r, cur.wall, cur.kind, along)); else { Object.assign(cur, read()); cur.auto = {}; } refresh(); });
+        $('#ofWall', b).onchange = e => { cur.wall = +e.target.value; if (!editing) Object.assign(cur, openingDefaults(r, cur.wall, cur.kind, null)); else { Object.assign(cur, read()); cur.auto = {}; } refresh(); };
         $('#ofOk', b).onclick = () => {
           if (!solved || !solved.ok) return;
           const v = read(); const auto = {}; ['right', 'width', 'left', 'top', 'height', 'bottom'].forEach(k => { if (!isFinite(v[k])) auto[k] = true; });
@@ -537,7 +664,7 @@
       if (!window.View3D) return;
       if (!v3Mounted) { window.View3D.mount($('#v3Canvas')); v3Mounted = true; window.View3D.onPick = pick3d; }
       const rooms = v.roomId ? P.rooms.filter(r => r.id === v.roomId) : P.rooms;
-      window.View3D.show(rooms, Object.assign({}, v, { columnSize: S.columnSize }), v3Refit); v3Refit = false;
+      window.View3D.show(rooms, Object.assign({}, v, { columnSize: S.colSize, colColor: S.colColor, colMode: S.colMode }), v3Refit); v3Refit = false;
     };
     if (window.View3D) requestAnimationFrame(go3); else window.addEventListener('view3d-ready', () => requestAnimationFrame(go3), { once: true });
     void el;
@@ -577,6 +704,7 @@
     const c = P.calc;
     const el = $('#page-qty');
     el.innerHTML = `<div id="qRes"></div>
+    <div class="row"><button class="tb" data-a="saveCalcDef">${t('saveDefaults')}</button><button class="tb" data-a="resetCalc">${t('resetDefaults')}</button></div>
     ${section('tiles', t('tiles'), `
       <div class="seg" data-qseg="tiles.mode"><button data-v="piece" class="${c.tiles.mode === 'piece' ? 'on' : ''}">${t('byPiece')}</button><button data-v="m2" class="${c.tiles.mode === 'm2' ? 'on' : ''}">${t('byM2')}</button></div>
       <div class="g2">${c.tiles.mode === 'piece' ? qLen(t('tileL'), 'tiles.tileL') + qLen(t('tileW'), 'tiles.tileW') : ''}
@@ -644,7 +772,7 @@
     const out = $('#pdfOut'); out.innerHTML = `<p class="muted">${t('generating')}</p>`;
     try {
       await new Promise(r => setTimeout(r, 30));
-      const blob = await window.Report.build(P, { S, t, pal: D.PAL.light, orderedOpenings, codesFor, resultsLines: Q.compute(P) });
+      const blob = await window.Report.build(P, { S, t, pal: D.PAL.light, orderedOpenings, codesFor, typeLabel, resultsLines: Q.compute(P) });
       const name = (P.name || 'MHM-Plan').replace(/[\\/:*?"<>|]+/g, '_') + '.pdf';
       lastPdf = { blob, name };
       out.innerHTML = `<p class="ok">✓ ${esc(name)} (${Math.round(blob.size / 1024)} KB)</p><div class="row"><button class="btn pri" data-a="sharePdf">↗ ${t('sharePdf')}</button><button class="btn" data-a="savePdf">⬇ ${t('savePdf')}</button></div>`;
@@ -671,21 +799,44 @@
 
   // ---------------- settings & projects ----------------
   function settingsSheet() {
+    const sw = ['#f59e0b', '#ef4444', '#22c55e', '#3b82f6', '#a855f7', '#ec4899', '#14b8a6', '#64748b'];
+    const typesHtml = () => (S.types || []).map(x => `<span class="chip on">${esc(x.name)} <b data-deltype="${esc(x.id)}">✕</b></span>`).join('') || `<span class="muted">—</span>`;
     sheet(t('settings'), `
-      <label class="fld"><span>${t('lang')}</span><select id="sLang"><option value="ar" ${S.lang === 'ar' ? 'selected' : ''}>العربية</option><option value="en" ${S.lang === 'en' ? 'selected' : ''}>English</option></select></label>
-      <label class="fld"><span>${t('theme')}</span><select id="sTheme"><option value="dark" ${S.theme === 'dark' ? 'selected' : ''}>${t('dark')}</option><option value="light" ${S.theme === 'light' ? 'selected' : ''}>${t('light')}</option></select></label>
+      <h4>${t('appearance')}</h4>
+      <div class="g2"><label class="fld"><span>${t('lang')}</span><select id="sLang"><option value="ar" ${S.lang === 'ar' ? 'selected' : ''}>العربية</option><option value="en" ${S.lang === 'en' ? 'selected' : ''}>English</option></select></label>
+      <label class="fld"><span>${t('theme')}</span><select id="sTheme">${['system', 'light', 'dark'].map(m => `<option value="${m}" ${S.theme === m ? 'selected' : ''}>${t(m)}</option>`).join('')}</select></label></div>
+      <h4>${t('columns')}</h4>
+      <div class="row" id="sSw">${sw.map(c => `<button class="swatch ${S.colColor === c ? 'on' : ''}" data-c="${c}" style="background:${c}"></button>`).join('')}<input type="color" id="sColC" value="${esc(S.colColor)}"></div>
+      <div class="g2"><label class="fld"><span>${t('colMode')}</span><select id="sColM"><option value="uniform" ${S.colMode === 'uniform' ? 'selected' : ''}>${t('uniform')}</option><option value="distinct" ${S.colMode === 'distinct' ? 'selected' : ''}>${t('distinct')}</option></select></label>
+      ${lenField(t('columnSize'), S.colSize, 'id="sCol"')}</div>
+      <h4>${t('units')}</h4>
       <label class="fld"><span>${t('inputMode')}</span><select id="sIn">${['auto', 'cm', 'm'].map(m => `<option value="${m}" ${S.inputMode === m ? 'selected' : ''}>${t('im_' + m)}</option>`).join('')}</select></label>
-      <label class="fld"><span>${t('dispUnit')}</span><select id="sUnit"><option value="cm" ${S.unit === 'cm' ? 'selected' : ''}>${t('cm')}</option><option value="m" ${S.unit === 'm' ? 'selected' : ''}>${t('m')}</option></select></label>
-      <div class="g2">${numField(t('grid'), S.grid, 'id="sGrid"')}${numField(t('columnSize'), S.columnSize, 'id="sCol"')}${lenField(t('defHeight'), S.defH, 'id="sH"')}${lenField(t('defWallT'), S.defT, 'id="sT"')}</div>
-      <label class="fld"><span>${t('currency')}</span><input id="sCur" value="${esc(S.currency)}"></label>
+      <div class="g2"><label class="fld"><span>${t('dispUnit')}</span><select id="sUnit"><option value="cm" ${S.unit === 'cm' ? 'selected' : ''}>${t('cm')}</option><option value="m" ${S.unit === 'm' ? 'selected' : ''}>${t('m')}</option></select></label>
+      ${numField(t('grid'), S.grid, 'id="sGrid"')}${lenField(t('defHeight'), S.defH, 'id="sH"')}${lenField(t('defWallT'), S.defT, 'id="sT"')}
+      <label class="fld"><span>${t('currency')}</span><input id="sCur" value="${esc(S.currency)}"></label></div>
+      <h4>${t('openDefaults')}</h4>
+      <div class="g2">${lenField(t('winW'), S.winW, 'id="sWW"')}${lenField(t('winH'), S.winH, 'id="sWH"')}${lenField(t('winSill'), S.winSill, 'id="sWS"')}${lenField(t('doorW'), S.doorW, 'id="sDW"')}${lenField(t('doorH'), S.doorH, 'id="sDH"')}</div>
+      <h4>${t('roomTypes')}</h4>
+      <div class="chips" id="sTypes">${typesHtml()}</div>
+      <div class="row"><input id="sTypeIn" class="grow" placeholder="${t('typeName')}"><button class="btn" id="sTypeAdd">＋ ${t('addType')}</button></div>
       <div class="row end"><button class="btn" data-close>${t('cancel')}</button><button class="btn pri" id="sOk">${t('save')}</button></div>
-      <p class="muted center">MHM Plan v1.0.0</p>`, (b, close) => {
+      <p class="muted center">MHM Plan v1.1.0</p>`, (b, close) => {
+      let col = S.colColor; const types = clone(S.types || []);
+      const setCol = c => { col = c; $('#sColC', b).value = c; $$('.swatch', b).forEach(x => x.classList.toggle('on', x.dataset.c === c)); };
+      $$('.swatch', b).forEach(x => x.onclick = () => setCol(x.dataset.c));
+      $('#sColC', b).oninput = e => setCol(e.target.value);
+      const drawTypes = () => { $('#sTypes', b).innerHTML = types.map(x => `<span class="chip on">${esc(x.name)} <b data-deltype="${esc(x.id)}">✕</b></span>`).join('') || '<span class="muted">—</span>'; };
+      $('#sTypes', b).onclick = e => { const d = e.target.closest('[data-deltype]'); if (d) { const i = types.findIndex(x => x.id === d.dataset.deltype); types.splice(i, 1); drawTypes(); } };
+      $('#sTypeAdd', b).onclick = () => { const v = $('#sTypeIn', b).value.trim(); if (!v) return; types.push({ id: 'c_' + uid(), name: v }); $('#sTypeIn', b).value = ''; drawTypes(); };
       $('#sOk', b).onclick = () => {
+        const L = id => G.parseLen($(id, b).value, $('#sIn', b).value);
         S.lang = $('#sLang', b).value; S.theme = $('#sTheme', b).value; S.inputMode = $('#sIn', b).value; S.unit = $('#sUnit', b).value;
-        S.grid = Math.max(1, +$('#sGrid', b).value || 5); S.columnSize = Math.max(5, +$('#sCol', b).value || 30);
-        const h = G.parseLen($('#sH', b).value, S.inputMode), tt = G.parseLen($('#sT', b).value, S.inputMode);
-        if (h > 0) S.defH = h; if (tt >= 0) S.defT = tt; S.currency = $('#sCur', b).value.trim() || 'JOD';
-        LS.set('settings', S); I18n.set(S.lang); close(); renderAll(); requestAnimationFrame(drawPlan);
+        S.grid = Math.max(1, +$('#sGrid', b).value || 5); S.colColor = col; S.colMode = $('#sColM', b).value;
+        const set = (k, id, min) => { const v = L(id); if (v >= (min || 0.1)) S[k] = v; };
+        set('colSize', '#sCol', 1); set('defH', '#sH', 1); set('winW', '#sWW'); set('winH', '#sWH'); set('winSill', '#sWS', 0); set('doorW', '#sDW'); set('doorH', '#sDH');
+        const tt = L('#sT'); if (tt >= 0) S.defT = tt;
+        S.currency = $('#sCur', b).value.trim() || 'JOD'; S.types = types;
+        LS.set('settings', S); I18n.set(S.lang); close(); v3Refit = false; renderAll(); requestAnimationFrame(drawPlan);
       };
     });
   }
@@ -714,6 +865,7 @@
   // ---------------- global events ----------------
   document.addEventListener('click', e => {
     const tb = e.target.closest('[data-tab]'); if (tb) { go(tb.dataset.tab); return; }
+    const dd = e.target.closest('[data-dir]'); if (dd) { addSegment(+dd.dataset.dir); return; }
     const a = e.target.closest('[data-a]');
     if (a) {
       const act = a.dataset.a, r = sel && room(sel);
@@ -721,6 +873,7 @@
         case 'newRoom': roomForm(null, null); break;
         case 'startDraw': mode = 'draw'; drawPts = []; preview = null; sel = null; renderPlanUI(); break;
         case 'cancelDraw': mode = 'select'; drawPts = []; preview = null; renderPlanUI(); break;
+        case 'tapAdd': tapAdd = !tapAdd; renderPlanUI(); break;
         case 'undoPt': drawPts.pop(); renderPlanUI(); break;
         case 'addSeg': addSegment(); break;
         case 'finishDraw': finishDraw(); break;
@@ -741,6 +894,8 @@
         case 'editOp': { const rr = room(roomView); const op = rr.openings.find(o => o.id === a.dataset.op); openingForm(rr, op.wall, op.kind, op); break; }
         case 'delOp': { const rr = room(roomView); if (confirm(t('delete') + '?')) commit(() => { rr.openings = rr.openings.filter(o => o.id !== a.dataset.op); }); break; }
         case 'v3snap': if (window.View3D) window.View3D.renderer && fetch(window.View3D.snapshotView()).then(r2 => r2.blob()).then(bl => shareFile(bl, (P.name || '3d') + '-3D.jpg', 'image/jpeg')); break;
+        case 'saveCalcDef': { const c = clone(P.calc); Object.keys(c).forEach(k => { if (c[k] && c[k].sel) c[k].sel = {}; }); S.calcDefaults = c; LS.set('settings', S); toast(t('defaultsSaved')); break; }
+        case 'resetCalc': if (confirm(t('resetDefaults') + '?')) { P.calc = Q.defaults(); S.calcDefaults = null; LS.set('settings', S); saveProject(); renderQty(); } break;
         case 'makePdf': makePdf(); break;
         case 'sharePdf': if (lastPdf) shareFile(lastPdf.blob, lastPdf.name, 'application/pdf').catch(err => toast(String(err.message || err))); break;
         case 'savePdf': if (lastPdf) saveFile(lastPdf.blob, lastPdf.name); break;
@@ -792,7 +947,7 @@
   });
 
   // ---------------- boot ----------------
-  window.App = { orderedOpenings, codesFor };
+  window.App = { orderedOpenings, codesFor, typeLabel, _dbg: () => ({ drawHits, hits, view, drawPts }) };
   function boot() {
     const cur = LS.get('current', null);
     loadProject(index.find(x => x.id === cur) ? cur : (index[0] && index[0].id));
@@ -801,6 +956,7 @@
     c.addEventListener('pointerup', onUp); c.addEventListener('pointercancel', e => { ptrs.delete(e.pointerId); gesture = null; });
     c.addEventListener('wheel', onWheel, { passive: false });
     window.addEventListener('resize', () => { resizePlan(); drawPlan(); });
+    if (darkMQ && darkMQ.addEventListener) darkMQ.addEventListener('change', () => { if (S.theme === 'system') { renderAll(); drawPlan(); } });
     $('#projBtn').onclick = projectsSheet; $('#setBtn').onclick = settingsSheet;
     $('#langBtn').onclick = () => { S.lang = S.lang === 'ar' ? 'en' : 'ar'; LS.set('settings', S); I18n.set(S.lang); renderAll(); };
     renderAll(); resizePlan(); drawPlan();

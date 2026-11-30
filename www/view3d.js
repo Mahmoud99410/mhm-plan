@@ -31,6 +31,7 @@ function buildGroup(rooms, o) {
     door: new THREE.MeshStandardMaterial({ color: 0x9a5b2e, roughness: 0.7 }),
     col: new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.8 }),
   };
+  let colIdx = 0;
   for (const r of rooms) {
     const H = r.height, t = r.wallT || 15, W = G.walls(r);
     // floor
@@ -93,8 +94,11 @@ function buildGroup(rooms, o) {
       const q = outer[i];
       const size = o.columns ? Math.max(t, o.columnSize || 30) : t;
       const cx = o.columns ? (p.x + q.x) / 2 : (p.x + q.x) / 2, cy = (p.y + q.y) / 2;
-      if (!o.columns && G.cornerAngle(r.corners, i) > 180) return; // concave corner: walls already meet
-      const box = new THREE.Mesh(new THREE.BoxGeometry(size, H + (o.columns ? 1 : 0), size), o.columns ? mats.col : mats.wall);
+      if (!o.columns && G.cornerAngle(r.corners, i) > 180) { colIdx++; return; } // concave corner: walls already meet
+      let mat = mats.wall;
+      if (o.columns) { const col = o.colMode === 'distinct' ? window.Draw.COLS[colIdx % window.Draw.COLS.length] : (o.colColor || '#f59e0b'); mat = new THREE.MeshStandardMaterial({ color: col, roughness: 0.7 }); }
+      colIdx++;
+      const box = new THREE.Mesh(new THREE.BoxGeometry(size, H + (o.columns ? 1 : 0), size), mat);
       // align the column with the corner's first wall
       const w = W[i]; const ang = Math.atan2(w.b.y - w.a.y, w.b.x - w.a.x);
       box.rotation.y = ang; box.position.set(cx, H / 2, -cy);
