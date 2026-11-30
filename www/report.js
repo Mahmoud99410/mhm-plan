@@ -114,7 +114,7 @@
     const rtl = S.lang === 'ar', unit = S.unit, o = P.pdf;
     const rooms = P.rooms.filter(r => o.rooms[r.id] !== false);
     const doc = new Doc(rtl, P.name);
-    const o3 = { walls: true, windows: o.windows, doors: o.doors, columns: o.columns, labels: o.labels, ceiling: false, columnSize: S.colSize, colColor: S.colColor, colMode: S.colMode };
+    const o3 = { walls: true, windows: o.windows, doors: o.doors, columns: o.columns, labels: o.labels, ceiling: false, columnSize: S.colSize, colColor: S.colColor, colMode: S.colMode, lib: S.library, calc: P.calc, furniture: true, lightsOn: true };
     const has3d = !!(root.View3D && root.View3D.render);
     const tick = () => new Promise(r => setTimeout(r, 0));
 
@@ -140,6 +140,17 @@
       const s = Q.roomSummary(r);
       doc.stats([[t('net'), G.fmtNum(s.net) + ' m²'], [t('gross').split('(')[0], G.fmtNum(s.gross) + ' m²'], [t('perimeter'), G.fmtNum(s.perimeter) + ' m'],
         [t('height'), G.fmtLen(r.height, unit)], [t('wallT'), G.fmtLen(r.wallT, unit)], [t('wallsArea'), G.fmtNum(s.wallsNet) + ' m²']]);
+      // colours, lighting and furniture of the room
+      { const bits = [];
+        if (r.wallColor) bits.push(t('colors') + ': ' + r.wallColor + (r.paintCode ? ' — ' + r.paintCode : ''));
+        const tl = r.floorTile && (S.library.tiles || []).find(x => x.id === r.floorTile); if (tl) bits.push(t('floorTile') + ': ' + tl.name + ' ' + G.fmtNum(tl.L) + '×' + G.fmtNum(tl.W));
+        const sp = root.Lights ? root.Lights.spots(r) : { pts: [] }, st = root.Lights ? root.Lights.strip(r) : null;
+        if (sp.info && sp.info.mode === 'grid') bits.push(t('spots') + ': ' + sp.info.count + ' (' + sp.info.rows + '×' + sp.info.cols + ') · ' + t('gapBetween') + ' ' + G.fmtNum(sp.info.gapU, 1) + ' × ' + G.fmtNum(sp.info.gapV, 1) + ' cm · ' + t('fromWall') + ' ' + G.fmtNum(sp.info.edgeU, 1) + ' / ' + G.fmtNum(sp.info.edgeV, 1) + ' cm · ' + t(r.lights.spots.color + 'Light'));
+        if (sp.info && sp.info.mode === 'perimeter') bits.push(t('spots') + ': ' + sp.info.count + ' · ' + t('fromWall') + ' ' + G.fmtNum(sp.info.offset) + ' cm · ' + sp.info.walls.map((w, i) => G.walls(r)[i].code + ' ' + t('gapBetween') + ' ' + G.fmtNum(w.gap, 1)).join(' • '));
+        if (st) bits.push(t('hiddenLight') + ': LED ' + G.fmtNum(st.length / 100) + ' m · ' + t('profileLen') + ' ' + G.fmtNum(st.profileLength / 100) + ' m · ' + t(r.lights.strip.color + 'Light'));
+        bits.forEach(b => doc.text('• ' + b, { size: 19, color: '#334155' }));
+        if ((r.furniture || []).length) doc.table([{ label: t('furniture'), w: 3 }, { label: t('size') + ' cm', w: 3, num: 1 }, { label: t('color'), w: 2, num: 1 }], r.furniture.map(f => [f.name, G.fmtNum(f.w) + '×' + G.fmtNum(f.d) + '×' + G.fmtNum(f.h), f.color]), { size: 17 });
+      }
       if (o.roomPlans) doc.image(planCanvas([r], 1000, 700, unit, t), 1000, 700);
       if (o.room3d && has3d) { const img = await loadImg(root.View3D.render([r], o3, 1000, 640)); doc.image(img, 1000, 640); }
       // walls table
@@ -176,7 +187,7 @@
       const cols = [{ label: t('item'), w: 4 }, { label: t('qty'), w: 1.4, num: 1 }, { label: t('unit'), w: 1.4, num: 1 }];
       if (withCost) cols.push({ label: t('unitPrice'), w: 1.6, num: 1 }, { label: t('cost') + ' (' + S.currency + ')', w: 1.8, num: 1 });
       const rows = [];
-      for (const sec of ['tiles', 'gypsum', 'paint', 'ceramic', 'plaster', 'blocks']) {
+      for (const sec of ['tiles', 'gypsum', 'paint', 'ceramic', 'lighting', 'plaster', 'blocks']) {
         const ls = res.lines.filter(l => l.section === sec); if (!ls.length) continue;
         rows.push({ sec: t(sec) });
         ls.forEach(l => { const row = [t(l.key) + (l.note ? ' (' + l.note + ')' : ''), G.fmtNum(l.qty, 2), t('u_' + l.unit)]; if (withCost) row.push(l.price ? G.fmtNum(l.price, 2) : '', l.cost ? G.fmtNum(l.cost, 2) : ''); rows.push(row); });

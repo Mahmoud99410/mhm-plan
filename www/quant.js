@@ -2,6 +2,7 @@
 (function (root) {
   'use strict';
   const G = (typeof module !== 'undefined' && module.exports) ? require('./geom.js') : root.Geom;
+  const Lt = (typeof module !== 'undefined' && module.exports) ? require('./lights.js') : root.Lights;
   const M2 = 10000; // cm² per m²
   const ceil = v => Math.ceil(v - 1e-9);
 
@@ -30,6 +31,7 @@
       },
       ceramic: { on: false, tileL: 30, tileW: 60, from: 0, to: 240, waste: 10, deduct: true, price: 0, priceUnit: 'm2', sel: {} },
       plaster: { on: false, thick: 2, deduct: true, price: 0, sel: {} },
+      lighting: { on: true, spotPrice: 0, stripPrice: 0, profilePrice: 0 },
       blocks: { on: false, blockL: 40, blockH: 20, joint: 1, waste: 5, deduct: true, price: 0, sel: {} },
     };
   }
@@ -214,6 +216,19 @@
       const perM2 = M2 / ((b.blockL + b.joint) * (b.blockH + b.joint));
       lines.push(line('blocks', 'blocksArea', +(a / M2).toFixed(2), 'm2', 0));
       lines.push(line('blocks', 'blocksCount', ceil(a / M2 * perM2 * (1 + b.waste / 100)), 'pc', b.price, { note: G.fmtNum(b.blockL) + '×' + G.fmtNum(b.blockH) + ' cm' }));
+    }
+
+    // ---- lighting (from each room's own lighting design) ----
+    if (calc.lighting && calc.lighting.on) {
+      const li = calc.lighting; let n = 0, strip = 0, prof = 0; const per = [];
+      for (const r of rooms) {
+        const sp = Lt.spots(r), st = Lt.strip(r);
+        n += sp.pts.length; if (st) { strip += st.length; prof += st.profileLength; }
+        if (sp.pts.length || st) per.push({ room: r.name, spots: sp.pts.length, strip: st ? st.length / 100 : 0 });
+      }
+      info.lighting = { per };
+      if (n) lines.push(line('lighting', 'spotsCount', n, 'pc', li.spotPrice));
+      if (strip) { lines.push(line('lighting', 'stripM', +(strip / 100).toFixed(2), 'm', li.stripPrice)); lines.push(line('lighting', 'lightProfileM', +(prof / 100).toFixed(2), 'm', li.profilePrice)); }
     }
 
     const total = lines.reduce((s, l) => s + l.cost, 0);

@@ -43,3 +43,12 @@ const paintArea = (120000 + 1400 * 300 - 120 * 130 - 90 * 210) / 10000;
 eq(get('paintArea').qty, +paintArea.toFixed(2), 'paint area');
 const sum = Q.roomSummary(room); eq(sum.net, 12, 'net'); eq(sum.gross, 415 * 315 / 10000, 'gross');
 console.log('all tests passed');
+// lighting
+const Lt = require('../www/lights.js');
+const lr = { corners: G.rectCorners(400, 300), lights: Lt.defaults() };
+lr.lights.spots.on = true; lr.lights.spots.rows = 2; lr.lights.spots.cols = 4;
+let sp = Lt.spots(lr); eq(sp.pts.length, 8, 'grid count'); eq(sp.info.gapU, 100, 'gap u'); eq(sp.info.edgeU, 50, 'edge u'); eq(sp.info.gapV, 150, 'gap v');
+lr.lights.spots.margin = 40; sp = Lt.spots(lr); eq(sp.info.gapU, 320 / 3, 'margin gap'); eq(sp.pts[0].x, 40, 'margin x');
+lr.lights.spots.mode = 'perimeter'; lr.lights.spots.perWall = 2; sp = Lt.spots(lr); eq(sp.pts.length, 8, 'perimeter count');
+lr.lights.strip.on = true; eq(Lt.strip(lr).length, 2 * (370 + 270), 'strip length');
+console.log('lighting tests passed');

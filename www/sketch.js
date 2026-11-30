@@ -154,9 +154,10 @@
     P = P.slice(k).concat(P.slice(0, k));
     const walls = P.map((p, i) => {
       const q = P[(i + 1) % P.length]; let ang = Math.atan2(q.y - p.y, q.x - p.x) * 180 / Math.PI;
+      const raw = ((ang % 360) + 360) % 360;
       if (snapDeg) ang = Math.round(ang / snapDeg) * snapDeg;
       ang = ((ang % 360) + 360) % 360;
-      return { px: Math.hypot(q.x - p.x, q.y - p.y), ang };
+      return { px: Math.hypot(q.x - p.x, q.y - p.y), ang, raw };
     });
     return { pts: P, walls };
   }

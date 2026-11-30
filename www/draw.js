@@ -65,6 +65,7 @@
     for (const r of rooms) {
       ctx.beginPath(); pathPoly(ctx, v, r.corners);
       ctx.fillStyle = r.id === opts.selectedId ? pal.floorSel : pal.floor; ctx.fill();
+      if (r.floorColor && opts.floorColors !== false) { ctx.globalAlpha = 0.28; ctx.fillStyle = r.floorColor; ctx.fill(); ctx.globalAlpha = 1; }
     }
     // walls (band between inner face and outer face)
     for (const r of rooms) {
@@ -95,6 +96,20 @@
         });
       }
     }
+    // furniture
+    if (opts.furniture !== false) for (const r of rooms) for (const f of r.furniture || []) drawFurniture(ctx, v, f, pal, fs, opts);
+    // ceiling lighting layer
+    if (opts.lights !== false && root.Lights) for (const r of rooms) {
+      const st = root.Lights.strip(r);
+      if (st) { ctx.beginPath(); pathPoly(ctx, v, st.line); ctx.setLineDash([8, 5]); ctx.strokeStyle = (root.Lights.KELVIN[r.lights.strip.color] || {}).hex || '#ffd08a'; ctx.lineWidth = 3; ctx.shadowColor = ctx.strokeStyle; ctx.shadowBlur = 8; ctx.stroke(); ctx.shadowBlur = 0; ctx.setLineDash([]); }
+      const sp = root.Lights.spots(r); if (!sp.pts.length) continue;
+      const k = (root.Lights.KELVIN[r.lights.spots.color] || {}).hex || '#ffd08a', rad = Math.max(4, (r.lights.spots.size || 9) * v.scale / 2);
+      for (const p of sp.pts) {
+        const s0 = toS(v, p);
+        ctx.beginPath(); if (r.lights.spots.shape === 'square') ctx.rect(s0.x - rad, s0.y - rad, rad * 2, rad * 2); else ctx.arc(s0.x, s0.y, rad, 0, 7);
+        ctx.fillStyle = k; ctx.shadowColor = k; ctx.shadowBlur = 10; ctx.fill(); ctx.shadowBlur = 0; ctx.lineWidth = 1.2; ctx.strokeStyle = '#78350f'; ctx.stroke();
+      }
+    }
     // labels: corners, wall lengths, names
     for (const r of rooms) {
       const t = r.wallT || 0, W = G.walls(r), sel = r.id === opts.selectedId;
@@ -115,9 +130,10 @@
         const inner = G.offsetPoly(r.corners, -(20 / v.scale) * fs);
         r.corners.forEach((p, i) => {
           const s = toS(v, inner[i] || p);
-          ctx.beginPath(); ctx.arc(s.x, s.y, 11 * fs, 0, Math.PI * 2); ctx.fillStyle = pal.label; ctx.fill();
+          ctx.font = 'bold ' + F(12); const lw = Math.max(22 * fs, ctx.measureText(r.labels[i]).width + 10); ctx.beginPath(); if (ctx.roundRect) ctx.roundRect(s.x - lw / 2, s.y - 11 * fs, lw, 22 * fs, 11 * fs); else ctx.arc(s.x, s.y, 11 * fs, 0, Math.PI * 2); ctx.fillStyle = pal.label; ctx.fill();
           ctx.fillStyle = '#fff'; ctx.font = 'bold ' + F(12); ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
           ctx.fillText(r.labels[i], s.x, s.y + 0.5);
+          if (opts.labelHit) opts.labelHit.push({ roomId: r.id, i, x: s.x, y: s.y });
           if (sel && opts.handles) { const c = toS(v, p); ctx.beginPath(); ctx.arc(c.x, c.y, 10, 0, Math.PI * 2); ctx.strokeStyle = pal.wallSel; ctx.lineWidth = 3; ctx.fillStyle = pal.bg; ctx.fill(); ctx.stroke(); }
         });
       }
@@ -128,6 +144,25 @@
         ctx.fillStyle = pal.muted; ctx.font = F(11); ctx.fillText(G.fmtNum(G.area(r.corners) / 10000) + ' m²', c.x, c.y + 8 * fs);
       }
     }
+  }
+
+  function furnCorners(f) {
+    const a = (f.rot || 0) * Math.PI / 180, c = Math.cos(a), s = Math.sin(a), hw = f.w / 2, hd = f.d / 2;
+    return [[-hw, -hd], [hw, -hd], [hw, hd], [-hw, hd]].map(([x, y]) => ({ x: f.x + x * c - y * s, y: f.y + x * s + y * c }));
+  }
+  function drawFurniture(ctx, v, f, pal, fs, opts) {
+    const P = furnCorners(f);
+    ctx.beginPath(); pathPoly(ctx, v, P);
+    ctx.fillStyle = f.color || '#a78bfa'; ctx.globalAlpha = 0.75; ctx.fill(); ctx.globalAlpha = 1;
+    const img = opts.imgCache && f.photo && opts.imgCache(f.photo);
+    if (img && img.complete && img.naturalWidth) {
+      const c = toS(v, { x: f.x, y: f.y }), w = f.w * v.scale, h = f.d * v.scale;
+      ctx.save(); ctx.beginPath(); pathPoly(ctx, v, P); ctx.clip(); ctx.translate(c.x, c.y); ctx.rotate(-(f.rot || 0) * Math.PI / 180);
+      ctx.globalAlpha = 0.85; ctx.drawImage(img, -w / 2, -h / 2, w, h); ctx.restore(); ctx.globalAlpha = 1;
+    }
+    ctx.lineWidth = f.id === opts.selFurn ? 3 : 1.5; ctx.strokeStyle = f.id === opts.selFurn ? pal.wallSel : '#1f2937'; ctx.beginPath(); pathPoly(ctx, v, P); ctx.stroke();
+    const c = toS(v, { x: f.x, y: f.y });
+    if (Math.min(f.w, f.d) * v.scale > 24) { ctx.font = 'bold ' + Math.round(11 * fs) + 'px system-ui'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillStyle = '#111827'; ctx.fillText(f.name, c.x, c.y - 6 * fs); ctx.font = Math.round(9 * fs) + 'px system-ui'; ctx.fillText(Math.round(f.w) + '×' + Math.round(f.d), c.x, c.y + 7 * fs); }
   }
 
   function drawOpenings(ctx, v, r, pal) {
@@ -222,5 +257,5 @@
     ctx.font = Math.round(10 * fs) + 'px system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'bottom'; ctx.fillText(text, 0, 0); ctx.restore();
   }
 
-  root.Draw = { PAL, COLS, toS, toW, bounds, fitView, drawGrid, drawRooms, drawElevation, pill };
+  root.Draw = { PAL, COLS, furnCorners, toS, toW, bounds, fitView, drawGrid, drawRooms, drawElevation, pill };
 })(window);

@@ -18,6 +18,28 @@ function textSprite(text, color, bg, size) {
   return sp;
 }
 
+// floor tile texture: one tile with grout lines, repeated by its real size (shape UVs are in cm)
+const texMemo = new Map();
+function tileTexture(L, W, color, photo) {
+  const key = [L, W, color, photo ? photo.length + photo.slice(-40) : ''].join('|');
+  if (texMemo.has(key)) return texMemo.get(key);
+  const c = document.createElement('canvas'), px = 256; c.width = px; c.height = Math.max(16, Math.round(px * W / L));
+  const ctx = c.getContext('2d');
+  const paint = img => {
+    ctx.fillStyle = color || '#d6cfc4'; ctx.fillRect(0, 0, c.width, c.height);
+    if (img) ctx.drawImage(img, 0, 0, c.width, c.height);
+    ctx.strokeStyle = 'rgba(60,50,40,0.55)'; ctx.lineWidth = Math.max(2, c.width / 90); ctx.strokeRect(0, 0, c.width, c.height);
+  };
+  paint(null);
+  const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace; tex.wrapS = tex.wrapT = THREE.RepeatWrapping; tex.repeat.set(1 / L, 1 / W); tex.anisotropy = 4;
+  if (photo) { const im = new Image(); im.onload = () => { paint(im); tex.needsUpdate = true; }; im.src = photo; }
+  texMemo.set(key, tex); return tex;
+}
+function photoTexture(photo) {
+  const tex = new THREE.TextureLoader().load(photo); tex.colorSpace = THREE.SRGBColorSpace; return tex;
+}
+const KEL = { warm: 0xffd08a, neutral: 0xfff1d6, cool: 0xe6f0ff };
+
 // Build the scene contents for a set of rooms
 function buildGroup(rooms, o) {
   const grp = new THREE.Group();
@@ -36,9 +58,12 @@ function buildGroup(rooms, o) {
     const H = r.height, t = r.wallT || 15, W = G.walls(r);
     // floor
     const fShape = new THREE.Shape(r.corners.map(p => new THREE.Vector2(p.x, p.y)));
-    const floor = new THREE.Mesh(new THREE.ShapeGeometry(fShape), mats.floor);
+    const lib = (o.lib && o.lib.tiles) || [], tl = lib.find(x => x.id === r.floorTile);
+    const tc = o.calc && o.calc.tiles ? o.calc.tiles : { tileL: 60, tileW: 60 };
+    const floorMat = new THREE.MeshStandardMaterial({ map: tileTexture(tl ? tl.L : tc.tileL || 60, tl ? tl.W : tc.tileW || 60, tl ? tl.color : '#d8cbb8', tl ? tl.photo : ''), roughness: 0.6, side: THREE.DoubleSide });
+    const floor = new THREE.Mesh(new THREE.ShapeGeometry(fShape), floorMat);
     floor.rotation.x = -Math.PI / 2; grp.add(floor);
-    if (o.ceiling) { const c = new THREE.Mesh(new THREE.ShapeGeometry(fShape), mats.ceil); c.rotation.x = -Math.PI / 2; c.position.y = H; grp.add(c); }
+    if (o.ceiling) { const c = new THREE.Mesh(new THREE.ShapeGeometry(fShape), new THREE.MeshStandardMaterial({ color: r.ceilColor || '#ffffff', roughness: 1, transparent: true, opacity: 0.35, side: THREE.DoubleSide })); c.rotation.x = -Math.PI / 2; c.position.y = H; grp.add(c); }
     if (o.walls !== false) W.forEach((w, i) => {
       const L = w.length; if (L < 1) return;
       const shape = new THREE.Shape();
@@ -52,7 +77,8 @@ function buildGroup(rooms, o) {
         shape.holes.push(hole);
       }
       const geo = new THREE.ExtrudeGeometry(shape, { depth: t, bevelEnabled: false });
-      const mesh = new THREE.Mesh(geo, o.highlight && o.highlight.roomId === r.id && o.highlight.wall === i ? mats.wallSel : mats.wall);
+      const wallMat = r.wallColor ? new THREE.MeshStandardMaterial({ color: r.wallColor, roughness: 0.9, side: THREE.DoubleSide }) : mats.wall;
+      const mesh = new THREE.Mesh(geo, o.highlight && o.highlight.roomId === r.id && o.highlight.wall === i ? mats.wallSel : wallMat);
       const ux = (w.b.x - w.a.x) / L, uy = (w.b.y - w.a.y) / L;
       const m = new THREE.Matrix4().makeBasis(new THREE.Vector3(ux, 0, -uy), new THREE.Vector3(0, 1, 0), new THREE.Vector3(uy, 0, ux));
       m.setPosition(w.a.x, 0, -w.a.y);
@@ -105,6 +131,43 @@ function buildGroup(rooms, o) {
       grp.add(box);
       if (o.labels) { const sp = textSprite(r.labels[i], '#fff', '#be185d', 24); sp.position.set(cx, H + 26, -cy); grp.add(sp); }
     });
+    // ceiling lighting
+    if (o.lightsOn !== false && window.Lights) {
+      const sp = window.Lights.spots(r);
+      if (sp.pts.length) {
+        const s = r.lights.spots, col = KEL[s.color] || KEL.warm, R = (s.size || 9) / 2;
+        const lamp = new THREE.MeshStandardMaterial({ color: col, emissive: col, emissiveIntensity: 2.2 });
+        const glow = new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.07, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide });
+        const gl = s.shape === 'square' ? new THREE.BoxGeometry(R * 2, 2, R * 2) : new THREE.CylinderGeometry(R, R, 2, 20);
+        for (const p of sp.pts) {
+          const m = new THREE.Mesh(gl, lamp); m.position.set(p.x, H - 1, -p.y); grp.add(m);
+          const cone = new THREE.Mesh(new THREE.ConeGeometry(Math.min(45, H * 0.2), Math.min(110, H * 0.4), 24, 1, true), glow);
+          cone.position.set(p.x, H - Math.min(110, H * 0.4) / 2 - 1, -p.y); grp.add(cone);
+        }
+      }
+      const st = window.Lights.strip(r);
+      if (st) {
+        const col = KEL[r.lights.strip.color] || KEL.warm;
+        const mat = new THREE.MeshStandardMaterial({ color: col, emissive: col, emissiveIntensity: 2.5 });
+        const prof = new THREE.MeshStandardMaterial({ color: r.ceilColor || '#ffffff', roughness: 1 });
+        st.line.forEach((p, i) => {
+          const q = st.line[(i + 1) % st.line.length], L = Math.hypot(q.x - p.x, q.y - p.y); if (L < 1) return;
+          const ang = Math.atan2(q.y - p.y, q.x - p.x);
+          const led = new THREE.Mesh(new THREE.BoxGeometry(L, 2, 2), mat); led.position.set((p.x + q.x) / 2, H - 14, -(p.y + q.y) / 2); led.rotation.y = ang; grp.add(led);
+          // gypsum drop / profile edge holding the hidden light
+          const drop = new THREE.Mesh(new THREE.BoxGeometry(L, 12, 3), prof); drop.position.set((p.x + q.x) / 2, H - 8, -(p.y + q.y) / 2); drop.rotation.y = ang; grp.add(drop);
+        });
+      }
+    }
+    // furniture
+    if (o.furniture !== false) for (const f of r.furniture || []) {
+      const base = new THREE.MeshStandardMaterial({ color: f.color || '#a78bfa', roughness: 0.75 });
+      let mat = base;
+      if (f.photo) { const ph = new THREE.MeshStandardMaterial({ map: photoTexture(f.photo), roughness: 0.75 }); mat = [base, base, ph, base, ph, base]; }
+      const box = new THREE.Mesh(new THREE.BoxGeometry(f.w, f.h, f.d), mat);
+      box.position.set(f.x, f.h / 2, -f.y); box.rotation.y = (f.rot || 0) * Math.PI / 180; grp.add(box);
+      if (o.labels) { const sp = textSprite(f.name, '#111827', 'rgba(255,255,255,0.85)', 14); sp.position.set(f.x, f.h + 14, -f.y); grp.add(sp); }
+    }
     if (o.labels && o.names !== false) {
       const c = G.centroid(r.corners); const sp = textSprite(r.name, '#0f172a', 'rgba(255,255,255,0.85)', 22); sp.position.set(c.x, 12, -c.y); grp.add(sp);
     }
