@@ -114,5 +114,15 @@
     const c = tile(id, { L: 60, W: 60, px: 96, color }); const u = c.toDataURL('image/jpeg', 0.8); previews.set(k, u); return u;
   }
   const list = () => Object.keys(P).map(id => ({ id, ar: P[id].ar, en: P[id].en, wood: !!P[id].wood }));
-  root.Tex = { tile, preview, list, P, fbm, noise };
+  // veneer sheet texture from a catalogue entry {kind, color, color2}
+  const vMemo = new Map();
+  function veneer(v) {
+    const k = v.code + v.color + (v.color2 || ''); if (vMemo.has(k)) return vMemo.get(k);
+    let c;
+    if (v.kind === 'wood') c = pixels(256, 256, wood(v.color, v.color2 || v.color, 7));
+    else if (v.kind === 'marble') c = pixels(256, 256, marble(v.color, v.color === '#1b1c1f' ? '#e8e8e8' : '#8a8f96', 3, { turb: 8, p: 10 }));
+    else { c = document.createElement('canvas'); c.width = c.height = 64; const ctx = c.getContext('2d'); ctx.fillStyle = v.color; ctx.fillRect(0, 0, 64, 64); }
+    vMemo.set(k, c); return c;
+  }
+  root.Tex = { tile, preview, list, P, fbm, noise, veneer };
 })(window);

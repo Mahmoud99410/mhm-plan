@@ -28,6 +28,12 @@
       paint: {
         on: true, coats: 2, coverage: 10, can: 3.78, deduct: true, price: 0,
         primer: { on: false, coverage: 12, can: 3.78, price: 0 },
+        // work prices per m² (labour + putty), each optional
+        putty: { on: false, coats: 2, price: 0 },    // معجونة: price per m² for all its coats
+        sealer: { on: false, coats: 1, price: 0 },   // دراسة / سيلر
+        labor: { on: false, price: 0 },              // دهان (شغل) per m²
+        combined: { on: false, price: 1.5 },         // one price per m² that covers everything (e.g. 1.5 JD with putty)
+        gypsum: { on: false, price: 0, merge: false }, // painting the gypsum board: separate or merged into the paint area
         sel: {},
       },
       ceramic: { on: false, tileL: 30, tileW: 60, from: 0, to: 240, waste: 10, deduct: true, price: 0, priceUnit: 'm2', sel: {} },
@@ -179,8 +185,10 @@
         const w = wallsArea(r, s.walls, 0, r.height, p.deduct);
         a += c + w.area; per.push({ room: r.name, ceiling: c / M2, walls: w.area / M2 });
       }
+      const gyp = info.gypsum ? info.gypsum.total : 0;
+      if (p.gypsum && p.gypsum.on && p.gypsum.merge) a += gyp * M2;
       const m2 = a / M2, liters = m2 * p.coats / p.coverage;
-      info.paint = { area: m2, per };
+      info.paint = { area: m2, per, gypsum: gyp };
       lines.push(line('paint', 'paintArea', +m2.toFixed(2), 'm2', 0));
       lines.push(line('paint', 'paintLiters', +liters.toFixed(1), 'L', 0, { note: p.coats + 'x' }));
       lines.push(line('paint', 'paintCans', ceil(liters / p.can), 'can', p.price, { note: p.can + ' L' }));
@@ -188,6 +196,14 @@
         const pl = m2 / p.primer.coverage;
         lines.push(line('paint', 'primerCans', ceil(pl / p.primer.can), 'can', p.primer.price, { note: G.fmtNum(pl, 1) + ' L' }));
       }
+      const A = +m2.toFixed(2);
+      if (p.combined && p.combined.on) lines.push(line('paint', 'paintCombined', A, 'm2', p.combined.price, { note: p.coats + 'x' + (p.putty && p.putty.on ? ' + ' + p.putty.coats + 'x' : '') }));
+      else {
+        if (p.putty && p.putty.on) lines.push(line('paint', 'puttyWork', A, 'm2', p.putty.price, { note: p.putty.coats + 'x' }));
+        if (p.sealer && p.sealer.on) lines.push(line('paint', 'sealerWork', A, 'm2', p.sealer.price, { note: p.sealer.coats + 'x' }));
+        if (p.labor && p.labor.on) lines.push(line('paint', 'paintLabor', A, 'm2', p.labor.price, { note: p.coats + 'x' }));
+      }
+      if (p.gypsum && p.gypsum.on && !p.gypsum.merge && gyp > 0) lines.push(line('paint', 'gypsumPaint', +gyp.toFixed(2), 'm2', p.gypsum.price));
     }
 
     // ---- wall ceramics ----

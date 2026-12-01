@@ -22,7 +22,7 @@
   };
   const S = Object.assign({ lang: 'ar', theme: 'system', inputMode: 'auto', unit: 'cm', grid: 5, defH: 300, defT: 15, currency: 'JOD',
     colColor: '#f59e0b', colMode: 'uniform', colSize: 40, winW: 120, winH: 130, winSill: 100, doorW: 90, doorH: 210, types: [], calcDefaults: null }, LS.get('settings', {}));
-  S.library = Object.assign({ tiles: [], ceramics: [], boards: [], cladding: [], furniture: [] }, S.library || {});
+  S.library = Object.assign({ tiles: [], ceramics: [], boards: [], cladding: [], furniture: [], designs: [], veneers: [], gypsum: [] }, S.library || {});
   const darkMQ = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
   const themeEff = () => S.theme === 'system' ? (darkMQ && !darkMQ.matches ? 'light' : 'dark') : S.theme;
   const BUILTIN_TYPES = ['room', 'bedroom', 'master', 'kids', 'living', 'guest', 'hall', 'dining', 'kitchen', 'bath', 'office', 'corridor', 'storage', 'laundry', 'balcony', 'garage', 'stairs', 'entrance', 'garden', 'terrace', 'yard', 'other'];
@@ -139,6 +139,7 @@
     if (tab === '3d') render3D(false);
     if (tab === 'qty') renderQty();
     if (tab === 'report') renderReport();
+    if (tab === 'carp') renderCarp();
   }
   function go(tb) { tab = tb; if (tb === '3d') v3Refit = true; renderAll(); if (tb === 'plan') requestAnimationFrame(() => { resizePlan(); drawPlan(); }); }
 
@@ -220,7 +221,7 @@
     $('#planTools').innerHTML = mode === 'draw' ? `
       <div class="drawbar">
         <div class="row nomg"><button class="tb" data-a="cancelDraw">✕ ${t('cancel')}</button><button class="tb" data-a="undoPt" ${drawPts.length ? '' : 'disabled'}>↶</button><button class="tb ${tapAdd ? 'on' : ''}" data-a="tapAdd">👆 ${t('tapAdd')}</button>
-          <span class="grow"></span><button class="tb pri" data-a="finishDraw" ${drawPts.length >= 3 ? '' : 'disabled'}>✓ ${t('finish')}</button></div>
+          <span class="grow"></span>${drawKind === 'led' ? `<b class="ledtag">💡 ${t('ledLineDraw')}</b>` : ''}<button class="tb pri" data-a="finishDraw" ${drawPts.length >= (drawKind === 'led' ? 2 : 3) ? '' : 'disabled'}>✓ ${t('finish')}</button></div>
         <div class="row nomg"><label class="fld nomg seglen"><input class="len" id="segLen" inputmode="decimal" placeholder="${t('nextLen')}"><small class="hint"></small></label>
           <div class="dpad" dir="ltr">${DIRS.map(([s, a]) => a == null ? '<span class="dc">⌖</span>' : `<button class="tb" data-dir="${a}">${s}</button>`).join('')}</div></div>
       </div>` : `
@@ -233,7 +234,8 @@
       <button class="tb ${snapOn ? 'on' : ''}" data-a="snap">🧲</button>
       <button class="tb ${dimsOn ? 'on' : ''}" data-a="dims">📏</button>
       <button class="tb ${lightsOn ? 'on' : ''}" data-a="lightsL">💡</button>
-      <button class="tb ${ceilView ? 'on' : ''}" data-a="ceilView">⬜ ${t('ceilingViewShort')}</button>`;
+      <button class="tb ${ceilView ? 'on' : ''}" data-a="ceilView">⬜ ${t('ceilingViewShort')}</button>
+      ${ceilView ? `<button class="tb pri" data-a="ledDraw">✎💡 ${t('ledLineDraw')}</button>` : ''}`;
     $('#planHint').textContent = mode === 'draw' ? t('drawHint2') : t('selectHint2');
     const r = sel && room(sel);
     const so = selOp && room(selOp.roomId), sop = so && so.openings.find(o => o.id === selOp.id);
@@ -247,7 +249,7 @@
       requestAnimationFrame(() => { resizePlan(); drawPlan(); }); return;
     }
     $('#selPanel').innerHTML = r && mode === 'select' ? `<div class="selbar"><b>${esc(r.name)}</b><span>${typeLabel(r.type)} · ${G.fmtNum(G.area(r.corners) / 10000)} m² · ↕ ${fmtL(r.height)}</span>
-      <span class="grow"></span>${ceilView ? `<button class="tb pri" data-a="addTabloPlan">🔲 ${t('addTablo')}</button>` : `<button class="tb pri" data-a="addFurnPlan">🛋 ${t('addFurnShort')}</button>`}<button class="tb" data-a="addSockPlan">🔌</button><button class="tb" data-a="roomDetails">☰ ${t('details')}</button><button class="tb" data-a="room3d">🧊 3D</button><button class="tb danger" data-a="delRoom">🗑</button></div>` : '';
+      <span class="grow"></span>${ceilView ? `<button class="tb pri" data-a="addTabloPlan">🔲 ${t('addTablo')}</button><button class="tb pri" data-a="ledDraw">✎💡 ${t('ledLineDraw')}</button>` : `<button class="tb pri" data-a="addFurnPlan">🛋 ${t('addFurnShort')}</button>`}<button class="tb" data-a="addSockPlan">🔌</button><button class="tb" data-a="roomDetails">☰ ${t('details')}</button><button class="tb" data-a="room3d">🧊 3D</button><button class="tb danger" data-a="delRoom">🗑</button></div>` : '';
     requestAnimationFrame(() => { resizePlan(); drawPlan(); });
   }
 
@@ -321,6 +323,10 @@
     if (h) { gesture = { type: 'dimTap', h, s }; return; }
     const lh = labelHits.find(q => Math.hypot(q.x - s.x, q.y - s.y) < 14);
     if (lh) { gesture = { type: 'labelTap', lh, s }; return; }
+    if (ceilView) for (const rr of P.rooms) for (const ln of rr.ledLines || []) {
+      const n = ln.pts.length, segs = ln.closed ? n : n - 1;
+      for (let i = 0; i < segs; i++) { const a = D.toS(view, ln.pts[i]), b2 = D.toS(view, ln.pts[(i + 1) % n]); const dx = b2.x - a.x, dy = b2.y - a.y, L2 = dx * dx + dy * dy || 1; let tt = ((s.x - a.x) * dx + (s.y - a.y) * dy) / L2; tt = Math.max(0, Math.min(1, tt)); if (Math.hypot(s.x - a.x - tt * dx, s.y - a.y - tt * dy) < 12) { gesture = { type: 'ledTap', r: rr, ln, s }; return; } }
+    }
     if (ceilView) for (const rr of [...P.rooms].reverse()) {
       const it = [...(rr.ceilItems || [])].reverse().find(q => G.pointInPoly(w, window.Ceil.tabloOutline(q).outer));
       if (it) { selTablo = it.id; sel = rr.id; gesture = { type: 'tablo', s, r: rr, it, w0: w, ox: it.x, oy: it.y, before: snap(), moved: false }; drawPlan(); return; }
@@ -391,7 +397,7 @@
     if (g.type === 'place' && preview) {
       const p = preview; preview = null;
       const last = drawPts[drawPts.length - 1];
-      if (drawPts.length >= 3 && G.dist(p, drawPts[0]) * view.scale < 22) { finishDraw(); return; }
+      if (drawPts.length >= 3 && G.dist(p, drawPts[0]) * view.scale < 22) { finishDraw(true); return; }
       if (!last || G.dist(last, p) >= 1) drawPts.push(p);
       renderPlanUI();
     } else if (g.type === 'dpoint') {
@@ -412,6 +418,7 @@
       if (g.moved) { pushBefore(g.before); saveProject(); toast(t('moveOp')); }
       renderPlanUI();
     } else if (g.type === 'opDim') { opSetValue(g.k);
+    } else if (g.type === 'ledTap') { ledLineSheet(g.r, g.ln);
     } else if (g.type === 'tablo') {
       if (g.moved) { pushBefore(g.before); saveProject(); renderPlanUI(); } else tabloSheet(g.r, g.it);
     } else if (g.type === 'furn') {
@@ -484,10 +491,32 @@
     });
   }
 
-  function finishDraw() {
+  let drawKind = 'room';
+  function finishDraw(closed) {
+    if (drawKind === 'led') {
+      if (drawPts.length < 2) { toast(t('tooFew')); return; }
+      const pts = drawPts.slice(); mode = 'select'; drawPts = []; preview = null; drawKind = 'room';
+      const rr = P.rooms.find(x => G.pointInPoly(pts[0], x.corners)) || (sel && room(sel)) || P.rooms[0];
+      if (!rr) { renderPlanUI(); return; }
+      ensureRoom(rr); const ln = { id: uid(), pts, closed: !!closed, color: 'warm', width: 3 };
+      commit(() => { rr.ledLines.push(ln); sel = rr.id; });
+      ledLineSheet(rr, ln); return;
+    }
     if (drawPts.length < 3) { toast(t('tooFew')); return; }
     const pts = drawPts.slice(); mode = 'select'; drawPts = []; preview = null;
     renderPlanUI(); roomForm(null, { corners: pts });
+  }
+  function ledLineSheet(r, ln) {
+    const L = ln.closed ? G.perimeter(ln.pts) : ln.pts.reduce((a, p, i) => i ? a + G.dist(ln.pts[i - 1], p) : 0, 0);
+    sheet('💡 ' + t('ledLine'), `<p class="calcinfo">${t('ledLength')}: <b>${G.fmtNum(L / 100)} m</b> · ${ln.closed ? t('closedLine') : t('openLine')}</p>
+      <div class="pal">${LIGHT_COLORS.map(([v, c]) => `<button class="swatch ${ln.color === v ? 'on' : ''}" data-llc="${v}" style="background:${c}"></button>`).join('')}</div>
+      ${lenField(t('slotWidth'), ln.width || 3, 'id="llW"')}
+      <div class="row end"><button class="btn danger" id="llDel">🗑</button><button class="btn pri" id="llOk">${t('save')}</button></div>`, (b, close) => {
+      let col = ln.color;
+      $$('[data-llc]', b).forEach(x => x.onclick = () => { col = x.dataset.llc; $$('[data-llc]', b).forEach(y => y.classList.toggle('on', y === x)); });
+      $('#llDel', b).onclick = () => { close(); commit(() => { r.ledLines = r.ledLines.filter(x => x.id !== ln.id); }); };
+      $('#llOk', b).onclick = () => { const w = parse($('#llW', b).value); close(); commit(() => { const x = r.ledLines.find(q => q.id === ln.id); if (x) { x.color = col; if (w > 0) x.width = w; } }); };
+    });
   }
   // typed length + arrow direction
   function addSegment(dirDeg) {
@@ -645,11 +674,12 @@
   function ensureRoom(r) {
     r.openings = r.openings || []; r.furniture = r.furniture || []; r.sockets = r.sockets || [];
     if (!r.lights) r.lights = window.Lights.defaults(); else r.lights = deepMerge(window.Lights.defaults(), r.lights);
+    if (!r.lights.strip.v2) { if (r.lights.strip.profile === 'cove') r.lights.strip.profile = 'recessed'; r.lights.strip.v2 = true; } // profile LED now sits in the gypsum line
     if (!r.wallColor) r.wallColor = '#f5f0e6';
     if (r.paintCode == null) r.paintCode = '';
     r.floor = Object.assign({ pattern: 'plain', L: 60, W: 60, color: '#d8cfc4', photo: '' }, r.floor || {});
     r.ceiling = Object.assign({ design: 'none', width: 60, drop: 20 }, r.ceiling || {});
-    r.ceilItems = r.ceilItems || [];
+    r.ceilItems = r.ceilItems || []; r.ledLines = r.ledLines || [];
     r.cladding = Object.assign({ on: false, walls: [], pattern: 'carrara', panelL: 244, panelW: 122, from: 0, to: 0, waste: 10, price: 0, deduct: true, libId: '' }, r.cladding || {});
     if (r.cladding.walls.length !== r.corners.length) r.cladding.walls = r.corners.map((_, i) => !!r.cladding.walls[i]);
     return r;
@@ -739,7 +769,7 @@
       ${r.ceiling.design !== 'none' ? `<div class="g2">${len(t('designWidth'), 'ceiling.width', r.ceiling.width)}${len(t('designDrop'), 'ceiling.drop', r.ceiling.drop)}</div>
         <p class="calcinfo">${t('extraGypsum')}: <b>${G.fmtNum(Q.designExtra(r) / 10000)} m²</b> · ${t('hiddenHint')}</p>` : ''}
       <h4>🔲 ${t('tablos')}</h4>
-      ${r.ceilItems.map((it, k) => `<div class="op"><span class="tbic">${tabloSvg(it.shape, 34)}</span><b>T${k + 1}</b><span>${t('tb_' + it.shape)} ${G.fmtNum(it.w)}×${G.fmtNum(it.d)}</span><span class="muted">↓${G.fmtNum(it.drop)}${it.led && it.led.on ? ' · LED' : ''}${it.spots && it.spots.n ? ' · ' + it.spots.n + ' ' + t('spotsWord') : ''}</span><span class="grow"></span>
+      ${r.ceilItems.map((it, k) => `<div class="op"><span class="tbic">${tabloSvg(it.shape, 34, it.shape === 'custom' ? { pts: it.pts, hp: it.hp, ar: it.w / it.d } : null)}</span><b>T${k + 1}</b><span>${t('tb_' + it.shape)} ${G.fmtNum(it.w)}×${G.fmtNum(it.d)}</span><span class="muted">↓${G.fmtNum(it.drop)}${it.led && it.led.on ? ' · LED' : ''}${it.spots && it.spots.n ? ' · ' + it.spots.n + ' ' + t('spotsWord') : ''}</span><span class="grow"></span>
         <button class="tb" data-a="editTablo" data-t="${it.id}">✎</button><button class="tb" data-a="dupTablo" data-t="${it.id}">⧉</button><button class="tb danger" data-a="delTablo" data-t="${it.id}">🗑</button></div>`).join('')}
       <div class="row"><button class="tb pri" data-a="addTablo">＋ ${t('addTablo')}</button></div>
     </details>
@@ -796,15 +826,48 @@
     return `<svg viewBox="0 0 80 60" width="70">${body}</svg>`;
   }
   // tablo shape preview from its real outline
-  function tabloSvg(shape, size) {
-    const o = window.Ceil.tabloLocal({ shape, w: 100, d: shape === 'round' ? 100 : 66 });
+  const gypLib = () => (S.library.gypsum = S.library.gypsum || []);
+  // gypsum design from a photo or drawing: trace the closed shapes, keep the outer one + its inner cut-outs
+  function gypsumFromPhoto(onSaved) {
+    pickPhoto().then(src => {
+      const st = { sens: 0.5, res: null };
+      const run = () => {
+        const sc = Math.min(1, 700 / Math.max(src.width, src.height)), c = document.createElement('canvas'); c.width = Math.round(src.width * sc); c.height = Math.round(src.height * sc);
+        const x = c.getContext('2d'); x.drawImage(src, 0, 0, c.width, c.height);
+        const res = window.Sketch.analyze(x.getImageData(0, 0, c.width, c.height), { sens: st.sens, eps: 0.008, minFrac: 0.002 });
+        const big = res.rooms[0]; if (!big) return (st.res = null);
+        const [bx0, by0, bx1, by1] = big.box, bw = bx1 - bx0, bh = by1 - by0;
+        const inside = res.rooms.slice(1).filter(q => q.box[0] >= bx0 - 2 && q.box[1] >= by0 - 2 && q.box[2] <= bx1 + 2 && q.box[3] <= by1 + 2 && q.area > big.area * 0.02);
+        const norm = pts => { let q = pts.map(p => [G.r2((p.x - bx0) / bw - 0.5), G.r2((p.y - by0) / bh - 0.5)]); const a = q.reduce((s2, p, i) => { const n = q[(i + 1) % q.length]; return s2 + p[0] * n[1] - n[0] * p[1]; }, 0); return a < 0 ? q.reverse() : q; };
+        st.res = { pts: norm(big.pts), hp: inside.map(q => norm(q.pts)), ar: bw / bh, img: c };
+      };
+      run();
+      sheet(t('gypFromPhoto'), '<div id="gpB"></div>', (b, close) => {
+        const draw = () => {
+          const r0 = st.res;
+          $('#gpB', b).innerHTML = `<div class="g2"><img class="thumb big" src="${thumb(src, 300)}">${r0 ? `<div class="pat on">${tabloSvg('custom', 150, r0)}</div>` : `<p class="bad">${t('gypNone')}</p>`}</div>
+            <label class="fld"><span>${t('sensitivity')}</span><input type="range" min="0" max="1" step="0.05" id="gpS" value="${st.sens}"></label>
+            ${r0 ? `<p class="muted small">${t('gypFound')}: 1 + ${r0.hp.length} ${t('gypHoles')}</p>` : ''}
+            <label class="fld"><span>${t('designName')}</span><input id="gpN" value="${t('gypDesign')} ${gypLib().length + 1}"></label>
+            <div class="row end"><button class="btn" data-close>${t('cancel')}</button><button class="btn pri" id="gpOk" ${r0 ? '' : 'disabled'}>💾 ${t('saveToLib')}</button></div>`;
+          $('#gpS', b).onchange = e => { st.sens = +e.target.value; run(); draw(); };
+          $('#gpOk', b).onclick = () => { const g = { id: uid(), name: $('#gpN', b).value.trim() || t('gypDesign'), pts: st.res.pts, hp: st.res.hp, ar: G.r2(st.res.ar), photo: thumb(src, 200) }; gypLib().push(g); LS.set('settings', S); close(); toast('💾 ' + g.name); onSaved && onSaved(g); };
+        };
+        draw();
+      }, { wide: true });
+    }).catch(() => {});
+  }
+  function tabloSvg(shape, size, g) {
+    const o = window.Ceil.tabloLocal(g ? { shape: 'custom', pts: g.pts, hp: g.hp, w: 100, d: Math.min(100, 100 / (g.ar || 1.5)) } : { shape, w: 100, d: shape === 'round' ? 100 : 66 });
     const path = pts => 'M' + pts.map(p => (p.x + 55).toFixed(1) + ' ' + (p.y + 45).toFixed(1)).join('L') + 'Z';
     return `<svg viewBox="0 0 110 90" width="${size || 60}"><path d="${path(o.outer)}${(o.holes || []).map(h => path(h)).join('')}" fill="currentColor" fill-opacity=".25" fill-rule="evenodd" stroke="currentColor" stroke-width="3"/></svg>`;
   }
   function tabloSheet(r, it) {
     const editing = !!it, c0 = G.centroid(r.corners);
     const cur = it ? clone(it) : { id: uid(), shape: 'rect', w: 160, d: 100, x: G.r2(c0.x), y: G.r2(c0.y), rot: 0, drop: 25, thick: 10, color: '', led: { on: true, color: 'warm' }, spots: { n: 0 } };
-    const body = () => `<div class="patgrid">${window.Ceil.TABLOS.map(sh => `<button class="pat ${cur.shape === sh ? 'on' : ''}" data-tsh="${sh}">${tabloSvg(sh)}<small>${t('tb_' + sh)}</small></button>`).join('')}</div>
+    const body = () => `<div class="patgrid">${window.Ceil.TABLOS.map(sh => `<button class="pat ${cur.shape === sh ? 'on' : ''}" data-tsh="${sh}">${tabloSvg(sh)}<small>${t('tb_' + sh)}</small></button>`).join('')}
+      ${gypLib().map(g => `<button class="pat ${cur.shape === 'custom' && cur.lib === g.id ? 'on' : ''}" data-tcu="${g.id}">${tabloSvg('custom', 60, g)}<small>${esc(g.name)}</small></button>`).join('')}
+      <button class="pat add" data-a="gypPhoto">📷<small>${t('gypFromPhoto')}</small></button></div>
       <div class="g2">${lenField(t('length'), cur.w, 'id="tbW"')}${cur.shape === 'round' ? '' : lenField(t('width'), cur.d, 'id="tbD"')}
         ${lenField(t('tabloDrop'), cur.drop, 'id="tbDrop"')}${lenField(t('tabloThick'), cur.thick, 'id="tbTh"')}
         ${numField(t('rotation') + '°', cur.rot || 0, 'id="tbRot"')}${numField(t('spotsInTablo'), (cur.spots && cur.spots.n) || 0, 'id="tbSp"')}</div>
@@ -816,7 +879,9 @@
       const read = () => { const W = parse($('#tbW', b).value), Dd = $('#tbD', b) ? parse($('#tbD', b).value) : W; if (W > 0) cur.w = W; if (Dd > 0) cur.d = Dd; const dr = parse($('#tbDrop', b).value), th = parse($('#tbTh', b).value); if (dr >= 0) cur.drop = dr; if (th > 0) cur.thick = th; cur.rot = +$('#tbRot', b).value || 0; cur.spots = { n: Math.max(0, Math.round(+$('#tbSp', b).value || 0)) }; cur.led = Object.assign(cur.led || {}, { on: $('#tbLed', b).checked }); };
       const draw = () => {
         $('#tbB', b).innerHTML = body();
-        $$('[data-tsh]', b).forEach(x => x.onclick = () => { read(); cur.shape = x.dataset.tsh; if (cur.shape === 'round') cur.d = cur.w; draw(); });
+        $$('[data-tsh]', b).forEach(x => x.onclick = () => { read(); cur.shape = x.dataset.tsh; delete cur.pts; delete cur.hp; delete cur.lib; if (cur.shape === 'round') cur.d = cur.w; draw(); });
+        $$('[data-tcu]', b).forEach(x => x.onclick = () => { read(); const g = gypLib().find(q => q.id === x.dataset.tcu); Object.assign(cur, { shape: 'custom', lib: g.id, pts: clone(g.pts), hp: clone(g.hp || []) }); if (g.ar) cur.d = G.r2(cur.w / g.ar); draw(); });
+        const gp = $('[data-a="gypPhoto"]', b); if (gp) gp.onclick = ev => { ev.stopPropagation(); read(); gypsumFromPhoto(g => { Object.assign(cur, { shape: 'custom', lib: g.id, pts: clone(g.pts), hp: clone(g.hp || []) }); cur.d = G.r2(cur.w / g.ar); draw(); }); };
         $$('[data-tlc]', b).forEach(x => x.onclick = () => { read(); cur.led.color = x.dataset.tlc; cur.led.on = true; draw(); });
         $('#tbCenter', b).onclick = () => { cur.x = G.r2(c0.x); cur.y = G.r2(c0.y); toast('⊕'); };
         const del = $('#tbDel', b); if (del) del.onclick = () => { close(); commit(() => { r.ceilItems = r.ceilItems.filter(x => x.id !== cur.id); }); };
@@ -1104,6 +1169,30 @@
     right = Math.max(0, Math.min(L - width, right));
     return { right: G.r2(right), width, left: NaN, top: NaN, height, bottom, auto: {} };
   }
+  const WIN_STYLES = ['casement', 'single', 'sliding', 'fixed', 'french', 'tilt', 'arched', 'round', 'louver'];
+  const GLASS_C = { clear: 1, blue: 1, green: 1, bronze: 1, grey: 1, mirror: 1, frosted: 1 };
+  const FRAME_C = ['#334155', '#ffffff', '#111827', '#8b5a2b', '#c0c0c0', '#d4af37', '#4b5563'];
+  function winIcon(k) {
+    const g = { casement: '<rect x="3" y="3" width="30" height="30"/><line x1="18" y1="3" x2="18" y2="33"/>', single: '<rect x="3" y="3" width="30" height="30"/><path d="M3 3 L33 18 L3 33"/>', sliding: '<rect x="3" y="3" width="30" height="30"/><rect x="5" y="6" width="15" height="24"/><path d="M22 18h8m-3-3 3 3-3 3"/>', fixed: '<rect x="3" y="3" width="30" height="30"/>',
+      french: '<rect x="3" y="3" width="30" height="30"/><line x1="18" y1="3" x2="18" y2="33"/><line x1="3" y1="13" x2="33" y2="13"/><line x1="3" y1="23" x2="33" y2="23"/>', tilt: '<rect x="3" y="3" width="30" height="30"/><path d="M3 33 L18 3 L33 33"/>', arched: '<path d="M3 33 V18 A15 15 0 0 1 33 18 V33 Z"/><line x1="18" y1="3" x2="18" y2="33"/>', round: '<circle cx="18" cy="18" r="15"/><line x1="18" y1="3" x2="18" y2="33"/><line x1="3" y1="18" x2="33" y2="18"/>', louver: '<rect x="3" y="3" width="30" height="30"/><path d="M5 9h26M5 15h26M5 21h26M5 27h26"/>' }[k];
+    return `<svg viewBox="0 0 36 36" width="34" height="34" fill="none" stroke="currentColor" stroke-width="2">${g}</svg>`;
+  }
+  // rough look from a photo: frame = darkest/lightest border tone, glass tint from centre, shape from aspect + corners
+  function guessWindow(c) {
+    const w = 64, h = Math.max(8, Math.round(64 * c.height / c.width)), k = document.createElement('canvas'); k.width = w; k.height = h; const x = k.getContext('2d'); x.drawImage(c, 0, 0, w, h);
+    const d = x.getImageData(0, 0, w, h).data, px = (i, j) => { const o = (j * w + i) * 4; return [d[o], d[o + 1], d[o + 2]]; };
+    const avg = list => list.reduce((a, p) => [a[0] + p[0], a[1] + p[1], a[2] + p[2]], [0, 0, 0]).map(v => v / list.length);
+    const border = [], centre = [], corner = [];
+    for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) { const e = Math.min(i, j, w - 1 - i, h - 1 - j); if (e < 4) border.push(px(i, j)); else if (Math.abs(i - w / 2) < w / 5 && Math.abs(j - h / 2) < h / 5) centre.push(px(i, j)); if ((i < 6 || i > w - 7) && j < 6) corner.push(px(i, j)); }
+    const b = avg(border), g = avg(centre), cn = avg(corner), hex = p => '#' + p.map(v => Math.round(v).toString(16).padStart(2, '0')).join('');
+    const lum = p => 0.3 * p[0] + 0.59 * p[1] + 0.11 * p[2], dist = (p, q) => Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]);
+    const snapF = FRAME_C.map(cc => [cc, dist(b, [1, 3, 5].map(o => parseInt(cc.slice(o, o + 2), 16)))]).sort((a, z) => a[1] - z[1])[0];
+    let glass = 'clear'; const [R, G2, B] = g, L = lum(g);
+    if (L > 215 && Math.max(R, G2, B) - Math.min(R, G2, B) < 18) glass = 'frosted'; else if (L < 80) glass = 'grey'; else if (R > B + 20 && R > G2) glass = 'bronze'; else if (G2 > R + 15 && G2 > B) glass = 'green'; else if (B > R + 25) glass = 'blue';
+    const ar = c.width / c.height, cornerDiff = dist(cn, b) > 60;
+    const style = Math.abs(ar - 1) < 0.12 && cornerDiff ? 'round' : ar < 0.8 && cornerDiff ? 'arched' : ar > 1.6 ? 'sliding' : 'casement';
+    return { style, glassColor: glass, frameColor: snapF[1] < 90 ? snapF[0] : hex(b) };
+  }
   function openingForm(r, wall, kind, op, along, onDone) {
     const editing = !!op;
     const W = () => G.walls(r)[cur.wall];
@@ -1127,6 +1216,10 @@
         ${lenField(t('opHeight'), val('height'), 'data-f="height"')}
         ${lenField(t('fromFloor'), val('bottom'), 'data-f="bottom"')}
         <div class="chk" id="chkV"></div></div>
+      ${cur.kind === 'window' ? `<div class="box"><h4>🪟 ${t('winStyle')}</h4><div class="wstyles">${WIN_STYLES.map(k => `<button class="wst ${(cur.style || 'casement') === k ? 'on' : ''}" data-ws="${k}">${winIcon(k)}<small>${t('ws_' + k)}</small></button>`).join('')}</div>
+        <div class="g2"><label class="fld"><span>${t('glassColor')}</span><select id="ofGlass">${Object.keys(GLASS_C).map(k => `<option value="${k}" ${(cur.glassColor || 'clear') === k ? 'selected' : ''}>${t('gl_' + k)}</option>`).join('')}</select></label>
+        <label class="fld"><span>${t('frameColor')}</span><div class="row">${FRAME_C.map(c => `<button class="csw ${(cur.frameColor || '#334155') === c ? 'on' : ''}" data-fc="${c}" style="background:${c}"></button>`).join('')}<input type="color" id="ofFc" value="${cur.frameColor || '#334155'}"></div></label></div>
+        <div class="row"><button class="tb" id="ofPh">📷 ${t('winFromPhoto')}</button>${cur.photo ? `<img class="thumb" src="${cur.photo}"><button class="tb danger" id="ofPhX">✕</button>` : ''}</div></div>` : ''}
       <div class="row end"><button class="btn" data-close>${t('cancel')}</button><button class="btn pri" id="ofOk">${t('save')}</button></div>`;
     };
     sheet((editing ? t('edit') : t('add')) + ' — ' + r.name, html(), (b, close) => {
@@ -1153,6 +1246,13 @@
       };
       const rebind = () => {
         $$('#ofKind button', b).forEach(btn => btn.onclick = () => { cur.kind = btn.dataset.k; if (!editing) Object.assign(cur, openingDefaults(r, cur.wall, cur.kind, along)); else { Object.assign(cur, read()); cur.auto = {}; } refresh(); });
+        const keep = () => Object.assign(cur, read());
+        $$('[data-ws]', b).forEach(x => x.onclick = () => { keep(); cur.style = x.dataset.ws; refresh(); });
+        $$('[data-fc]', b).forEach(x => x.onclick = () => { keep(); cur.frameColor = x.dataset.fc; refresh(); });
+        if ($('#ofGlass', b)) $('#ofGlass', b).onchange = e => { cur.glassColor = e.target.value; };
+        if ($('#ofFc', b)) $('#ofFc', b).onchange = e => { cur.frameColor = e.target.value; };
+        if ($('#ofPhX', b)) $('#ofPhX', b).onclick = () => { keep(); cur.photo = ''; refresh(); };
+        if ($('#ofPh', b)) $('#ofPh', b).onclick = () => pickPhoto().then(c => { keep(); const g = guessWindow(c); cur.photo = thumb(c, 512); Object.assign(cur, g); toast('🪟 ' + t('ws_' + g.style) + ' · ' + t('gl_' + g.glassColor)); refresh(); }).catch(() => {});
         $('#ofWall', b).onchange = e => { cur.wall = +e.target.value; if (!editing) Object.assign(cur, openingDefaults(r, cur.wall, cur.kind, null)); else { Object.assign(cur, read()); cur.auto = {}; } refresh(); };
         $('#ofOk', b).onclick = () => {
           if (!solved || !solved.ok) return;
@@ -1162,7 +1262,7 @@
           const clash = r.openings.some(o => o.id !== cur.id && o.wall === cur.wall && o.right < s1 - 0.5 && o.right + o.width > s0 + 0.5 && o.bottom < solved.bottom + solved.height && o.bottom + o.height > solved.bottom);
           close();
           commit(() => {
-            const data = { id: cur.id, kind: cur.kind, wall: cur.wall, right: solved.right, width: solved.width, left: solved.left, top: solved.top, height: solved.height, bottom: solved.bottom, auto, n: editing ? (op.n || Date.now()) : Date.now() };
+            const data = { style: cur.kind === 'window' ? (cur.style || 'casement') : undefined, glassColor: cur.glassColor, frameColor: cur.frameColor, photo: cur.photo || '', id: cur.id, kind: cur.kind, wall: cur.wall, right: solved.right, width: solved.width, left: solved.left, top: solved.top, height: solved.height, bottom: solved.bottom, auto, n: editing ? (op.n || Date.now()) : Date.now() };
             const i = r.openings.findIndex(o => o.id === cur.id);
             if (i >= 0) r.openings[i] = data; else r.openings.push(data);
           });
@@ -1415,6 +1515,118 @@
     close = sheet(t('scanTitle'), '<div id="scBody"></div>', b => { render(b); if (st.ocrAvail) runOcr(b); }, { wide: true });
   }
 
+  // ---------------- CARPENTRY tab: design wardrobes, cabinets, tables, beds… ----------------
+  let carpView = null, carpPrev = 'front';
+  const designs = () => (S.library.designs = S.library.designs || []);
+  const customVeneers = () => (S.library.veneers = S.library.veneers || []);
+  const vName = code => { const v = window.Carp.byCode(code, customVeneers()); return v.code + ' — ' + (I18n.lang === 'ar' ? v.ar : v.en); };
+  function saveDesigns() { LS.set('settings', S); }
+  function renderCarp() {
+    const el = $('#page-carp'); const C = window.Carp;
+    const d = carpView && designs().find(x => x.id === carpView);
+    if (!d) {
+      carpView = null;
+      el.innerHTML = `<div class="row"><b class="grow">${t('carpTitle')}</b></div><p class="muted small">${t('carpIntro')}</p>
+        <div class="fgrid">${C.KINDS.map(k => `<button class="fpre" data-newd="${k}"><span class="fico">${CARP_ICON[k]}</span>${t('ck_' + k)}</button>`).join('')}</div>
+        <h4>${t('myDesigns')}</h4>
+        ${designs().length ? `<div class="cards">${designs().map(x => `<button class="card" data-opend="${x.id}"><b>${esc(x.name || t('ck_' + x.kind))}</b><span class="tag">${t('ck_' + x.kind)}</span><span>${G.fmtNum(x.W)} × ${G.fmtNum(x.H)} × ${G.fmtNum(x.D)} cm</span><span class="muted small">${esc(vName(x.veneer))}</span></button>`).join('')}</div>` : `<p class="muted">—</p>`}`;
+      return;
+    }
+    const num = (label, k, v, step) => `<label class="fld"><span>${label}</span><input type="number" inputmode="decimal" step="${step || 'any'}" data-dk="${k}" value="${esc(v)}"></label>`;
+    const len = (label, k, v) => `<label class="fld"><span>${label}</span><input class="len" inputmode="decimal" data-dk="${k}" data-len value="${esc(showVal(v))}"><small class="hint"></small></label>`;
+    const sel = (label, k, v, opts) => `<label class="fld"><span>${label}</span><select data-dk="${k}">${opts.map(([a, b]) => `<option value="${a}" ${String(v) === String(a) ? 'selected' : ''}>${b}</option>`).join('')}</select></label>`;
+    const vpick = (label, k) => `<div class="vpick"><span class="muted small">${label}</span><button class="vbtn" data-vpick="${k}"><span class="sw2" style="background:${C.byCode(d[k], customVeneers()).color}"></span>${esc(vName(d[k]))} ▾</button></div>`;
+    const carc = C.isCarcass(d);
+    const cl = C.cutList(d), hw = C.hardware(d), sh = C.sheets(d);
+    el.innerHTML = `<div class="row"><button class="btn" data-a="carpBack">‹ ${t('back')}</button><span class="grow"></span><button class="btn" data-a="carpDup">⧉</button><button class="btn danger" data-a="carpDel">🗑</button></div>
+      <label class="fld"><span>${t('designName')}</span><input data-dk="name" value="${esc(d.name)}" placeholder="${t('ck_' + d.kind)}"></label>
+      <div class="seg">${['front', 'side', '3d'].map(v => `<button data-cprev="${v}" class="${carpPrev === v ? 'on' : ''}">${t('view_' + v)}</button>`).join('')}</div>
+      <div class="carpprev"><canvas id="cpC"></canvas><img id="cpImg" hidden></div>
+      <div class="box"><h4>${t('mainDims')}</h4><div class="g3x">${len(t('width'), 'W', d.W)}${len(t('itemH'), 'H', d.H)}${len(d.kind === 'bed' ? t('bedLength') : t('depth'), 'D', d.D)}</div>
+        <div class="g2">${carc || d.kind === 'table' || d.kind === 'desk' ? num(t('boardT') + ' (cm)', 'board', d.board, 0.1) : ''}${carc ? len(t('plinthH'), 'plinth', d.plinth) : ''}
+        ${d.kind === 'kitchen' || d.kind === 'table' || d.kind === 'desk' ? len(t('topT'), 'top', d.top || 0) : ''}
+        ${carc ? sel(t('doorsType'), 'doorType', d.doorType || 'hinged', [['hinged', t('dt_hinged')], ['sliding', t('dt_sliding')], ['none', t('dt_none')]]) : ''}
+        ${carc && d.doorType === 'sliding' ? num(t('slidePanels'), 'slideDoors', d.slideDoors || Math.min(3, d.sections.length) || 2, 1) : ''}
+        ${carc || d.kind === 'desk' || (d.kind === 'bed' && d.bedDrawers) ? sel(t('handleType'), 'handle', d.handle, [['bar', t('h_bar')], ['knob', t('h_knob')], ['profile', t('h_profile')], ['push', t('h_push')], ['none', t('h_none')]]) : ''}
+        ${carc ? `<label class="fld"><span>${t('handleColor')}</span><input type="color" data-dk="handleColor" value="${esc(d.handleColor || '#c0c4c8')}"></label>` : ''}</div>
+        ${d.kind === 'dresser' ? `<div class="g2"><label class="sw"><input type="checkbox" data-dk="mirror" ${d.mirror ? 'checked' : ''}><span>${t('withMirror')}</span></label>${d.mirror ? len(t('mirrorW'), 'mirrorW', d.mirrorW) + len(t('mirrorH'), 'mirrorH', d.mirrorH) : ''}</div>` : ''}
+        ${d.kind === 'table' || d.kind === 'desk' ? `<div class="g2">${sel(t('legsType'), 'legs', d.legs, [['square', t('lg_square')], ['round', t('lg_round')], ['panel', t('lg_panel')], ['metal', t('lg_metal')]])}${len(t('legSize'), 'legSize', d.legSize)}${len(t('apronH'), 'apron', d.apron || 0)}${d.kind === 'desk' ? num(t('deskDrawers'), 'deskDrawers', d.deskDrawers, 1) : ''}</div>` : ''}
+        ${d.kind === 'bed' ? `<div class="g2">${len(t('mattressW'), 'mattressW', d.mattressW)}${len(t('mattressL'), 'mattressL', d.mattressL)}${len(t('mattressH'), 'mattressH', d.mattressH)}${len(t('headH'), 'headH', d.headH)}${sel(t('headStyle'), 'headStyle', d.headStyle, [['panels', t('hs_panels')], ['plain', t('hs_plain')]])}${num(t('bedDrawers'), 'bedDrawers', d.bedDrawers || 0, 1)}</div>` : ''}
+      </div>
+      ${carc ? `<div class="box"><h4>${t('sectionsT')} (${d.sections.length})</h4>
+        ${d.sections.map((s, i) => `<div class="secrow"><b class="code">${i + 1}</b>
+          ${lenField(t('secW') + ' (0 = ' + t('auto') + ')', s.w || 0, `data-sk="${i}|w" data-len`)}
+          ${numField(t('shelvesN'), s.shelves || 0, `data-sk="${i}|shelves"`)}${numField(t('drawersN'), s.drawers || 0, `data-sk="${i}|drawers"`)}
+          ${s.drawers ? lenField(t('drawerH'), s.drawerH || 18, `data-sk="${i}|drawerH" data-len`) : ''}
+          ${d.doorType !== 'sliding' ? `<label class="fld"><span>${t('secDoor')}</span><select data-sk="${i}|door">${[['hinged', t('dt_hinged')], ['glass', t('dt_glass')], ['none', t('dt_none')]].map(([a, b]) => `<option value="${a}" ${s.door === a ? 'selected' : ''}>${b}</option>`).join('')}</select></label>
+          ${s.door !== 'none' ? numField(t('doorsN'), s.doors || 1, `data-sk="${i}|doors"`) : ''}` : ''}
+          <label class="sw"><input type="checkbox" data-sk="${i}|hang" ${s.hang ? 'checked' : ''}><span>${t('hangRod')}</span></label>
+          <button class="tb danger" data-delsec="${i}">🗑</button></div>`).join('')}
+        <div class="row"><button class="tb pri" data-a="addSec">＋ ${t('addSection')}</button></div></div>` : ''}
+      <div class="box"><h4>🎨 ${t('veneerT')}</h4>
+        ${vpick(carc ? t('carcassVeneer') : t('mainVeneer'), 'veneer')}${carc || d.kind === 'bed' ? vpick(t('doorVeneer'), 'doorVeneer') : ''}${d.kind === 'kitchen' || d.kind === 'table' || d.kind === 'desk' ? vpick(t('topVeneer'), 'topVeneer') : ''}
+      </div>
+      <label class="fld"><span>${t('carpNotes')}</span><textarea data-dk="notes" rows="2">${esc(d.notes || '')}</textarea></label>
+      <div class="row"><button class="btn pri" data-a="carpToRoom">🛋 ${t('addToRoom')}</button><button class="btn pri" data-a="carpPdf">📄 ${t('carpPdf')}</button></div>
+      <div id="cpOut"></div>
+      <div class="box"><h4>🪚 ${t('cutList')}</h4><table class="res"><thead><tr><th>${t('part')}</th><th>${t('qty')}</th><th>L×W×T cm</th><th>${t('veneerT')}</th><th>${t('edgeBand')}</th></tr></thead><tbody>
+        ${cl.map(r => `<tr><td>${esc(r.ar)}</td><td class="num">${r.qty}</td><td class="num">${G.fmtNum(r.L, 1)}×${G.fmtNum(r.W, 1)}×${G.fmtNum(r.T, 1)}</td><td class="small">${esc(r.veneer === 'MDF' ? 'MDF' : r.veneer)}</td><td class="num">${r.edge}</td></tr>`).join('')}</tbody></table>
+        <h4>🔩 ${t('hardwareT')}</h4><table class="res"><tbody>${hw.map(h => `<tr><td>${esc(I18n.lang === 'ar' ? h[1] : t('hw_' + h[0]))}</td><td class="num">${h[2]}</td></tr>`).join('')}</tbody></table>
+        <h4>📦 ${t('boardsT')}</h4><table class="res"><tbody>${sh.map(x => `<tr><td>${esc(x.material)}</td><td class="num">${G.fmtNum(x.area)} m²</td><td class="num">${x.sheets} ${t('sheetsW')}</td></tr>`).join('')}</tbody></table></div>`;
+    requestAnimationFrame(() => paintCarp(d));
+  }
+  const CARP_ICON = { wardrobe: '🚪', cabinet: '🗄', tvUnit: '📺', dresser: '🪞', nightstand: '🛏', kitchen: '🍳', shelf: '📚', table: '🍽', desk: '🖥', bed: '🛏' };
+  function paintCarp(d) {
+    const c = $('#cpC'), img = $('#cpImg'); if (!c) return;
+    if (carpPrev === '3d') {
+      c.hidden = true; img.hidden = false;
+      const go = () => { try { img.src = window.View3D.renderDesign(d, 900, 640, { lib: S.library }); } catch (e) { console.error(e); } };
+      if (window.View3D) go(); else window.addEventListener('view3d-ready', go, { once: true });
+      return;
+    }
+    c.hidden = false; img.hidden = true;
+    const w = c.parentElement.clientWidth || 380, h = Math.round(w * 0.78), dpr = window.devicePixelRatio || 1;
+    c.width = w * dpr; c.height = h * dpr; c.style.height = h + 'px'; const ctx = c.getContext('2d'); ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    (carpPrev === 'side' ? window.Carp.drawSide : window.Carp.drawFront)(ctx, w, h, d, { veneers: customVeneers(), fs: w < 420 ? 0.85 : 1 });
+  }
+  function veneerSheet(d, key) {
+    const C = window.Carp, all = customVeneers().concat(C.VENEERS);
+    const groups = [['custom', customVeneers()], ['wood', C.VENEERS.filter(v => v.kind === 'wood')], ['plain', C.VENEERS.filter(v => v.kind === 'plain')], ['gloss', C.VENEERS.filter(v => v.kind === 'gloss' || v.kind === 'marble')]];
+    const prev = v => v.photo || (v.kind === 'wood' || v.kind === 'marble' ? window.Tex.veneer(v).toDataURL('image/jpeg', 0.7) : '');
+    sheet(t('veneerT'), groups.filter(g => g[1].length).map(([k, list]) => `<h4>${t('vg_' + k)}</h4><div class="vgrid">${list.map(v => `<button class="vcard ${d[key] === v.code ? 'on' : ''}" data-v="${esc(v.code)}">${prev(v) ? `<img src="${prev(v)}">` : `<span style="background:${v.color}"></span>`}<b>${esc(v.code)}</b><small>${esc(I18n.lang === 'ar' ? v.ar : v.en)}</small></button>`).join('')}</div>`).join('') +
+      `<div class="box"><h4>＋ ${t('customVeneer')}</h4><div class="g2"><label class="fld"><span>${t('code')}</span><input id="cvC" placeholder="EG-1234"></label><label class="fld"><span>${t('roomName')}</span><input id="cvN" placeholder="${t('veneerNamePh')}"></label>
+        <label class="fld"><span>${t('color')}</span><input type="color" id="cvCol" value="#a0785a"></label></div><div class="row"><button class="tb" id="cvPh">📷 ${t('fromPhotoItem')}</button><button class="btn pri" id="cvAdd">${t('add')}</button></div></div>`, (b, close) => {
+      let photo = '';
+      $$('[data-v]', b).forEach(x => x.onclick = () => { close(); d[key] = x.dataset.v; if (key === 'veneer' && !d._doorSet) d.doorVeneer = x.dataset.v; saveDesigns(); renderCarp(); });
+      $('#cvPh', b).onclick = () => pickPhoto('gallery').then(c => { photo = thumb(c, 256); $('#cvCol', b).value = avgColor(c); toast('📷 ✓'); }).catch(() => {});
+      $('#cvAdd', b).onclick = () => { const code = $('#cvC', b).value.trim() || ('U-' + (customVeneers().length + 1)); const name = $('#cvN', b).value.trim() || code; customVeneers().push({ code, ar: name, en: name, color: $('#cvCol', b).value, kind: photo ? 'photo' : 'plain', photo }); d[key] = code; saveDesigns(); close(); renderCarp(); };
+      void all;
+    }, { wide: true });
+  }
+  async function carpPdf(d) {
+    const out = $('#cpOut'); out.innerHTML = `<p class="muted">${t('generating')}</p>`;
+    try {
+      await new Promise(r => setTimeout(r, 30));
+      const blob = await window.Report.buildCarpenter(d, { S, t, vName, customVeneers: customVeneers() });
+      const name = (d.name || t('ck_' + d.kind)).replace(/[\\/:*?"<>|]+/g, '_') + ' - ' + t('forCarpenter') + '.pdf';
+      lastPdf = { blob, name };
+      out.innerHTML = `<p class="ok">✓ ${esc(name)} (${Math.round(blob.size / 1024)} KB)</p><div class="row"><button class="btn pri" data-a="sharePdf">↗ ${t('sharePdf')}</button><button class="btn" data-a="savePdf">⬇ ${t('savePdf')}</button></div>`;
+    } catch (e) { console.error(e); out.innerHTML = `<p class="bad">Error: ${esc(e.message || e)}</p>`; }
+  }
+  function carpToRoom(d) {
+    if (!P.rooms.length) { toast(t('noRooms')); return; }
+    sheet(t('addToRoom'), `<div class="cards">${P.rooms.map(r => `<button class="card" data-tor="${r.id}"><b>${esc(r.name)}</b><span class="muted">${esc(typeLabel(r.type))}</span></button>`).join('')}</div>`, (b, close) => {
+      $$('[data-tor]', b).forEach(x => x.onclick = () => {
+        close(); const r = room(x.dataset.tor); ensureRoom(r);
+        const v = window.Carp.byCode(d.veneer, customVeneers()), isBed = d.kind === 'bed';
+        const pos = freeSpot(r, d.W, d.D);
+        const f = { id: uid(), type: 'cabinet', name: d.name || t('ck_' + d.kind), w: d.W, d: d.D, h: isBed ? Math.max(d.H, d.headH) : d.H + (d.kind === 'dresser' && d.mirror ? 5 + d.mirrorH : 0), z: 0, color: v.color, photo: '', x: pos.x, y: pos.y, rot: 0, design: clone(d) };
+        commit(() => { r.furniture.push(f); sel = r.id; selFurn = f.id; });
+        toast('✓ ' + f.name + ' → ' + r.name);
+      });
+    });
+  }
+
   // ---------------- 3D tab ----------------
   let v3Mounted = false, v3Refit = true;
   let v3Mode = 'orbit';
@@ -1528,6 +1740,13 @@
       <div class="g2">${qNum(t('coats'), 'paint.coats')}${qNum(t('coverage'), 'paint.coverage')}${qNum(t('can'), 'paint.can')}${qPrice('paint.price', 'u_can')}</div>
       ${qChk(t('deduct'), 'paint.deduct')}
       ${qSub('paint.primer', t('primer'), qNum(t('coverage'), 'paint.primer.coverage') + qNum(t('can'), 'paint.primer.can') + qPrice('paint.primer.price', 'u_can'))}
+      <h4>${t('paintWork')}</h4>
+      ${qSub('paint.combined', t('paintCombined'), qPrice('paint.combined.price', 'u_m2'))}
+      ${c.paint.combined.on ? `<p class="muted small">${t('combinedHint')}</p>` : `
+      ${qSub('paint.putty', t('puttyWork'), qNum(t('coats'), 'paint.putty.coats') + qPrice('paint.putty.price', 'u_m2'))}
+      ${qSub('paint.sealer', t('sealerWork'), qNum(t('coats'), 'paint.sealer.coats') + qPrice('paint.sealer.price', 'u_m2'))}
+      ${qSub('paint.labor', t('paintLabor'), qPrice('paint.labor.price', 'u_m2'))}`}
+      ${qSub('paint.gypsum', t('gypsumPaint'), qPrice('paint.gypsum.price', 'u_m2') + `<div>${qChk(t('mergeGypsum'), 'paint.gypsum.merge')}</div>`)}
       ${roomSel('paint', ['ceiling', 'walls'])}`)}
     ${section('ceramic', t('ceramic'), `
       <div class="g2">${qLen(t('tileL'), 'ceramic.tileL')}${qLen(t('tileW'), 'ceramic.tileW')}${qLen(t('fromH'), 'ceramic.from')}${qLen(t('toH'), 'ceramic.to')}${qNum(t('waste'), 'ceramic.waste')}
@@ -1624,7 +1843,7 @@
       <div class="chips" id="sTypes">${typesHtml()}</div>
       <div class="row"><input id="sTypeIn" class="grow" placeholder="${t('typeName')}"><button class="btn" id="sTypeAdd">＋ ${t('addType')}</button></div>
       <div class="row end"><button class="btn" data-close>${t('cancel')}</button><button class="btn pri" id="sOk">${t('save')}</button></div>
-      <p class="muted center">MHM Plan v2.1.0</p>`, (b, close) => {
+      <p class="muted center">MHM Plan v2.2.0</p>`, (b, close) => {
       let col = S.colColor; const types = clone(S.types || []);
       const setCol = c => { col = c; $('#sColC', b).value = c; $$('.swatch', b).forEach(x => x.classList.toggle('on', x.dataset.c === c)); };
       $$('.swatch', b).forEach(x => x.onclick = () => setCol(x.dataset.c));
@@ -1677,8 +1896,9 @@
       switch (act) {
         case 'newRoom': roomForm(null, null); break;
         case 'scan': scanStart(); break;
-        case 'startDraw': mode = 'draw'; drawPts = []; preview = null; sel = null; renderPlanUI(); break;
-        case 'cancelDraw': mode = 'select'; drawPts = []; preview = null; renderPlanUI(); break;
+        case 'startDraw': mode = 'draw'; drawKind = 'room'; drawPts = []; preview = null; sel = null; renderPlanUI(); break;
+        case 'ledDraw': mode = 'draw'; drawKind = 'led'; drawPts = []; preview = null; ceilView = true; renderPlanUI(); toast(t('ledDrawHint')); break;
+        case 'cancelDraw': drawKind = 'room'; mode = 'select'; drawPts = []; preview = null; renderPlanUI(); break;
         case 'ceilView': ceilView = !ceilView; renderPlanUI(); break;
         case 'opClose': selOp = null; renderPlanUI(); break;
         case 'opSet': opSetValue(a.dataset.k); break;
@@ -1733,12 +1953,23 @@
         case 'saveCalcDef': { const c = clone(P.calc); Object.keys(c).forEach(k => { if (c[k] && c[k].sel) c[k].sel = {}; }); S.calcDefaults = c; LS.set('settings', S); toast(t('defaultsSaved')); break; }
         case 'resetCalc': if (confirm(t('resetDefaults') + '?')) { P.calc = Q.defaults(); S.calcDefaults = null; LS.set('settings', S); saveProject(); renderQty(); } break;
         case 'makePdf': makePdf(); break;
+        case 'carpBack': carpView = null; renderCarp(); break;
+        case 'carpDup': { const d = designs().find(x => x.id === carpView); const n = Object.assign(clone(d), { id: uid(), name: (d.name || t('ck_' + d.kind)) + ' (' + t('copy') + ')' }); designs().unshift(n); saveDesigns(); carpView = n.id; renderCarp(); break; }
+        case 'carpDel': if (confirm(t('delete') + '?')) { S.library.designs = designs().filter(x => x.id !== carpView); saveDesigns(); carpView = null; renderCarp(); } break;
+        case 'addSec': { const d = designs().find(x => x.id === carpView); d.sections.push({ w: 0, shelves: 2, drawers: 0, hang: false, door: d.doorType === 'none' ? 'none' : 'hinged', doors: 1, drawerH: 18 }); saveDesigns(); renderCarp(); break; }
+        case 'carpPdf': carpPdf(designs().find(x => x.id === carpView)); break;
+        case 'carpToRoom': carpToRoom(designs().find(x => x.id === carpView)); break;
         case 'sharePdf': if (lastPdf) shareFile(lastPdf.blob, lastPdf.name, 'application/pdf').catch(err => toast(String(err.message || err))); break;
         case 'savePdf': if (lastPdf) saveFile(lastPdf.blob, lastPdf.name); break;
       }
       return;
     }
     const card = e.target.closest('[data-room]'); if (card) { roomView = card.dataset.room; renderRooms(); window.scrollTo(0, 0); return; }
+    const nd = e.target.closest('[data-newd]'); if (nd) { const d = Object.assign(window.Carp.defaults(nd.dataset.newd), { id: uid() }); designs().unshift(d); saveDesigns(); carpView = d.id; renderCarp(); window.scrollTo(0, 0); return; }
+    const od = e.target.closest('[data-opend]'); if (od) { carpView = od.dataset.opend; renderCarp(); return; }
+    const cpv = e.target.closest('[data-cprev]'); if (cpv) { carpPrev = cpv.dataset.cprev; renderCarp(); return; }
+    const vp = e.target.closest('[data-vpick]'); if (vp) { const d = designs().find(x => x.id === carpView); if (vp.dataset.vpick === 'doorVeneer') d._doorSet = true; veneerSheet(d, vp.dataset.vpick); return; }
+    const ds = e.target.closest('[data-delsec]'); if (ds) { const d = designs().find(x => x.id === carpView); if (d.sections.length > 1) d.sections.splice(+ds.dataset.delsec, 1); saveDesigns(); renderCarp(); return; }
     const rv = roomView && room(roomView);
     if (rv) {
       const fp = e.target.closest('[data-fpat]'); if (fp) { commit(() => { rv.floor.pattern = fp.dataset.fpat; rv.floor.photo = ''; rv.floorTile = ''; }); return; }
@@ -1771,6 +2002,14 @@
       let v = el.value; if (k === 'height' || k === 'wallT') { v = parse(v); if (!(v >= (k === 'wallT' ? 0 : 1))) { toast(t('invalid')); renderRooms(); return; } }
       commit(() => { r[k] = v; if (k === 'height') r.openings.forEach(o => { if (o.auto && o.auto.top) o.top = G.r2(v - o.height - o.bottom); else if (o.auto && o.auto.bottom) o.bottom = G.r2(v - o.height - o.top); }); });
       return;
+    }
+    if ((el.dataset.dk || el.dataset.sk) && tab === 'carp' && carpView) {
+      const d = designs().find(x => x.id === carpView); if (!d) return;
+      let v = el.type === 'checkbox' ? el.checked : el.dataset.len != null ? parse(el.value) : el.type === 'number' ? parseFloat(el.value) : el.value;
+      if (el.dataset.len != null || el.type === 'number') { if (!(v >= 0)) { toast(t('invalid')); renderCarp(); return; } }
+      if (el.dataset.dk) { const k = el.dataset.dk; if (['W', 'H', 'D', 'board'].includes(k) && !(v > 0)) { toast(t('invalid')); renderCarp(); return; } d[k] = (['doors', 'shelves', 'drawers', 'deskDrawers', 'bedDrawers', 'slideDoors'].includes(k)) ? Math.round(v) : v; }
+      else { const [i, k] = el.dataset.sk.split('|'); d.sections[+i][k] = ['doors', 'shelves', 'drawers'].includes(k) ? Math.max(0, Math.min(k === 'doors' ? 4 : 20, Math.round(v))) : v; }
+      saveDesigns(); if (el.dataset.dk === 'name' || el.dataset.dk === 'notes') return; renderCarp(); return;
     }
     if (el.dataset.rp && roomView) {
       const rr = room(roomView), ty = el.dataset.type; let v = el.value;
@@ -1805,7 +2044,7 @@
   });
 
   // ---------------- boot ----------------
-  window.App = { orderedOpenings, codesFor, typeLabel, clampFurnId: (fid, x, y) => { for (const r of P.rooms) { const f = (r.furniture || []).find(q => q.id === fid); if (f) return clampFurn(r, f, x, y); } return { x, y }; }, _dbg: () => ({ drawHits, hits, view, drawPts }) };
+  window.App = { customVeneers: () => (S.library.veneers || []), orderedOpenings, codesFor, typeLabel, clampFurnId: (fid, x, y) => { for (const r of P.rooms) { const f = (r.furniture || []).find(q => q.id === fid); if (f) return clampFurn(r, f, x, y); } return { x, y }; }, _dbg: () => ({ drawHits, hits, view, drawPts }) };
   function boot() {
     const cur = LS.get('current', null);
     loadProject(index.find(x => x.id === cur) ? cur : (index[0] && index[0].id));

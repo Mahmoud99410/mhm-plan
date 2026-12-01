@@ -61,7 +61,9 @@ const C = require('../www/ceiling.js');
 const cr = { corners: G.rectCorners(500, 400), height: 300, labels: ['A','B','C','D'], openings: [], lights: Lt.defaults(), ceiling: { design: 'frame', width: 60, drop: 20 } };
 let ds = C.design(cr); eq(ds.slabs.length, 1, 'frame slab'); eq(C.heightAt(cr, { x: 30, y: 30 }), 280, 'under frame'); eq(C.heightAt(cr, { x: 250, y: 200 }), 300, 'recess');
 eq(C.extraArea(cr), (380 + 280) * 2 * 20, 'frame extra');
-cr.lights.strip.on = true; eq(Lt.strip(cr).length, (372 + 272) * 2, 'cove strip inside recess');
+cr.lights.strip.on = true; eq(Lt.strip(cr).length, (396 + 296) * 2, 'LED profile 8cm into the gypsum frame');
+cr.lights.strip.profile = 'cove'; eq(Lt.strip(cr).length, (380 + 280) * 2, 'hidden cove along the frame edge'); cr.lights.strip.profile = 'recessed';
+{ const k = C.tabloLocal({ shape: 'custom', w: 200, d: 100, pts: [[-.5,-.5],[.5,-.5],[.5,.5],[-.5,.5]] }); eq(Math.round(G.area(k.outer)), 20000, 'custom tablo from photo'); }
 for (const d of C.DESIGNS) { cr.ceiling.design = d; const x = C.design(cr); assert.ok(x.slabs.every(s => s.outer.length >= 3), d); }
 cr.ceiling.design = 'none'; cr.ceilItems = [{ id: 't1', shape: 'rect', w: 200, d: 100, x: 250, y: 200, rot: 0, drop: 30, thick: 10, led: { on: true }, spots: { n: 4 } }];
 eq(C.tabloSpots(cr).length, 4, 'tablo spots'); eq(C.heightAt(cr, { x: 250, y: 200 }), 260, 'under tablo');
@@ -81,3 +83,12 @@ for (const f of fsx.readdirSync(px.join(__dirname, '..', 'www')).filter(f => f.e
   fsx.copyFileSync(src, tmp); execSync('node --check "' + tmp + '"');
 }
 console.log('syntax check passed');
+// carpentry
+const CP = require('../www/carpentry.js');
+for (const k of CP.KINDS) { const d = CP.defaults(k); const ps = CP.parts(d); assert.ok(ps.length > 2, k); assert.ok(CP.cutList(d).every(r => r.L > 0 && r.W > 0 && r.qty > 0), k + ' cut'); CP.hardware(d); CP.sheets(d); }
+const wd = CP.defaults('wardrobe'); const cl = CP.cutList(wd);
+assert.strictEqual(cl.find(r => r.name === 'side').qty, 2); eq(cl.find(r => r.name === 'side').L, 232, 'side length = H - plinth');
+assert.strictEqual(CP.parts(wd).filter(p => p.door === 'hinged').length, 4, '4 doors');
+const hw = CP.hardware(wd); assert.ok(hw.find(h => h[0] === 'hinges')[2] >= 16, 'hinges');
+wd.doorType = 'sliding'; assert.strictEqual(CP.parts(wd).filter(p => p.door === 'sliding').length, 2, 'sliding');
+console.log('carpentry tests passed');

@@ -207,5 +207,71 @@
     return pdf.output('blob');
   }
 
-  root.Report = { build };
+  // ---- separate PDF for the carpenter ----
+  Doc.prototype.swatches = function (items) { // [{color, img, code, name}]
+    const per = 2, W = (PW - 2 * M - 20) / per, h = 110;
+    for (let i = 0; i < items.length; i += per) {
+      this.ensure(h + 14);
+      items.slice(i, i + per).forEach((it, k) => {
+        const c = this.ctx, x = this.rtl ? PW - M - (k + 1) * W - k * 20 : M + k * (W + 20), sx = this.rtl ? x + W - 100 : x;
+        c.fillStyle = '#f8fafc'; c.fillRect(x, this.y, W, h); c.strokeStyle = '#cbd5e1'; c.strokeRect(x, this.y, W, h);
+        if (it.img) c.drawImage(it.img, sx + 6, this.y + 6, 88, h - 12); else { c.fillStyle = it.color; c.fillRect(sx + 6, this.y + 6, 88, h - 12); }
+        c.strokeStyle = '#111827'; c.strokeRect(sx + 6, this.y + 6, 88, h - 12);
+        c.fillStyle = '#0f172a'; c.textBaseline = 'top'; c.textAlign = this.rtl ? 'right' : 'left';
+        const tx = this.rtl ? sx - 10 : sx + 108;
+        c.font = 'bold 24px ' + FONT; c.fillText(it.code, tx, this.y + 14);
+        c.font = '19px ' + FONT; c.fillText(it.name, tx, this.y + 48); c.fillStyle = '#64748b'; c.font = '16px ' + FONT; c.fillText(it.role + ' · ' + it.color, tx, this.y + 78);
+      });
+      this.y += h + 14;
+    }
+  };
+  async function buildCarpenter(d, ctx) {
+    const { S, t } = ctx, C = root.Carp, rtl = S.lang === 'ar', ven = ctx.customVeneers || [];
+    const title = (d.name || t('ck_' + d.kind));
+    const doc = new Doc(rtl, title + ' — ' + t('forCarpenter'));
+    doc.y = 100;
+    doc.text(title, { size: 44, bold: true, color: '#0f766e', center: true });
+    doc.text(t('ck_' + d.kind) + ' · ' + t('date') + ': ' + new Date().toLocaleDateString(rtl ? 'ar-JO' : 'en-GB'), { size: 20, color: '#64748b', center: true, after: 10 });
+    doc.stats([[t('width'), G.fmtNum(d.W) + ' cm'], [t('itemH'), G.fmtNum(d.H) + ' cm'], [d.kind === 'bed' ? t('bedLength') : t('depth'), G.fmtNum(d.D) + ' cm']]);
+    if (root.View3D && root.View3D.renderDesign) { const img = await loadImg(root.View3D.renderDesign(d, 1000, 700, { lib: S.library })); doc.image(img, 1000, 700); }
+    doc.newPage(); doc.heading(t('view_front'), 2);
+    { const c = document.createElement('canvas'); c.width = 1100; c.height = 900; C.drawFront(c.getContext('2d'), 1100, 900, d, { veneers: ven, fs: 1.6 }); doc.image(c, 1100, 900); }
+    doc.ensure(760); doc.heading(t('view_side'), 2);
+    { const c = document.createElement('canvas'); c.width = 700; c.height = 520; C.drawSide(c.getContext('2d'), 700, 520, d, { veneers: ven, fs: 1.4 }); doc.image(c, 700, 520); }
+    // specs
+    doc.newPage(); doc.heading(t('specs'), 2);
+    const used = [['veneer', C.isCarcass(d) ? t('carcassVeneer') : t('mainVeneer')]];
+    if (C.isCarcass(d) || d.kind === 'bed') used.push(['doorVeneer', t('doorVeneer')]);
+    if (d.kind === 'kitchen' || d.kind === 'table' || d.kind === 'desk') used.push(['topVeneer', t('topVeneer')]);
+    const sw = []; const seen = {};
+    for (const [k, role] of used) { const code = d[k] || d.veneer; const v = C.byCode(code, ven); const key = v.code + role; if (seen[key]) continue; seen[key] = 1; sw.push({ code: v.code, name: rtl ? v.ar : v.en, color: v.color, role, img: v.photo ? await loadImg(v.photo) : (v.kind === 'wood' || v.kind === 'marble') ? root.Tex.veneer(v) : null }); }
+    doc.swatches(sw);
+    const spec = [[t('boardT'), G.fmtNum(d.board) + ' cm'], [t('backT'), G.fmtNum(d.back || 0) + ' cm']];
+    if (C.isCarcass(d)) spec.push([t('plinthH'), G.fmtNum(d.plinth || 0) + ' cm'], [t('doorsType'), t('dt_' + (d.doorType || 'hinged'))], [t('handleType'), t('h_' + d.handle)], [t('sectionsT'), String(d.sections.length)]);
+    if (d.top) spec.push([t('topT'), G.fmtNum(d.top) + ' cm']);
+    if (d.kind === 'bed') spec.push([t('mattressW') + ' × ' + t('mattressL'), d.mattressW + ' × ' + d.mattressL], [t('headH'), G.fmtNum(d.headH) + ' cm']);
+    if (d.kind === 'dresser' && d.mirror) spec.push([t('mirrorW') + ' × ' + t('mirrorH'), d.mirrorW + ' × ' + d.mirrorH]);
+    if (d.kind === 'table' || d.kind === 'desk') spec.push([t('legsType'), t('lg_' + d.legs)], [t('legSize'), G.fmtNum(d.legSize) + ' cm']);
+    doc.table([{ label: t('item'), w: 3 }, { label: t('size'), w: 3, num: 1 }], spec);
+    if (C.isCarcass(d)) {
+      const X = C.sectionsX(d);
+      doc.table([{ label: '#', w: 0.6, num: 1 }, { label: t('secW'), w: 1.5, num: 1 }, { label: t('shelvesN'), w: 1.3, num: 1 }, { label: t('drawersN'), w: 1.3, num: 1 }, { label: t('secDoor'), w: 1.8, num: 1 }, { label: t('hangRod'), w: 1.3, num: 1 }],
+        d.sections.map((sc, i) => [String(i + 1), G.fmtNum(X[i].w, 1) + ' cm', String(sc.shelves || 0), String(sc.drawers || 0) + (sc.drawers ? ' × ' + (sc.drawerH || 18) : ''), d.doorType === 'sliding' ? t('dt_sliding') : (sc.door === 'none' ? '—' : (sc.doors || 1) + ' ' + t('dt_' + sc.door)), sc.hang ? '✓' : '']));
+    }
+    doc.ensure(240); doc.heading('🪚 ' + t('cutList'), 2);
+    const cl = C.cutList(d);
+    doc.table([{ label: t('part'), w: 3 }, { label: t('qty'), w: 1, num: 1 }, { label: t('length'), w: 1.4, num: 1 }, { label: t('width'), w: 1.4, num: 1 }, { label: t('thick'), w: 1.4, num: 1 }, { label: t('veneerT'), w: 1.6, num: 1 }, { label: t('edgeBand'), w: 1.2, num: 1 }],
+      cl.map(r => [r.ar, String(r.qty), G.fmtNum(r.L, 1), G.fmtNum(r.W, 1), G.fmtNum(r.T, 1), r.veneer, String(r.edge)]), { size: 17 });
+    doc.text(t('edgeHint'), { size: 16, color: '#64748b' });
+    doc.ensure(240); doc.heading('🔩 ' + t('hardwareT'), 2);
+    doc.table([{ label: t('item'), w: 4 }, { label: t('qty'), w: 1.4, num: 1 }], C.hardware(d).map(h => [rtl ? h[1] : t('hw_' + h[0]), String(h[2])]));
+    doc.ensure(240); doc.heading('📦 ' + t('boardsT'), 2);
+    doc.table([{ label: t('material'), w: 3 }, { label: t('area'), w: 1.5, num: 1 }, { label: t('sheetsW') + ' 244×122', w: 1.8, num: 1 }], C.sheets(d).map(x => [x.material, G.fmtNum(x.area) + ' m²', String(x.sheets)]));
+    if (d.notes) { doc.ensure(160); doc.heading(t('carpNotes'), 2); doc.text(d.notes, { size: 20 }); }
+    doc.finish(t);
+    const { jsPDF } = root.jspdf; const pdf = new jsPDF({ unit: 'pt', format: 'a4', compress: true });
+    doc.pages.forEach((c, i) => { if (i) pdf.addPage(); pdf.addImage(c.toDataURL('image/jpeg', 0.9), 'JPEG', 0, 0, 595.28, 841.89); });
+    return pdf.output('blob');
+  }
+  root.Report = { build, buildCarpenter };
 })(window);

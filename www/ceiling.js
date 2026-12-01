@@ -18,6 +18,7 @@
   function tabloLocal(it) {
     const w = it.w || 120, d = it.d || 80;
     switch (it.shape) {
+      case 'custom': { const sc = p => ({ x: p[0] * w, y: p[1] * d }); return { outer: (it.pts || [[-.5, -.5], [.5, -.5], [.5, .5], [-.5, .5]]).map(sc), holes: (it.hp || []).map(h => h.map(sc)) }; }
       case 'round': return { outer: ellipse(0, 0, w / 2, w / 2) };
       case 'oval': return { outer: ellipse(0, 0, w / 2, d / 2) };
       case 'ring': return { outer: ellipse(0, 0, w / 2, d / 2), holes: [ellipse(0, 0, w / 2 * 0.62, d / 2 * 0.62)] };
@@ -94,18 +95,36 @@
     return h;
   }
 
-  // where hidden LED strips go: [{line, y (strip height), top (surface lit above), kind, length}]
+  // where hidden LED light comes out of the gypsum:
+  // [{line, closed, y, top, kind, glow: 'in'|'out'|'both', drop, color, length}]
+  //  cove  – light escapes from the inner edge of a dropped frame and washes the recessed ceiling (glow 'in')
+  //  top   – LED hidden on top of a floating tablo/island, light spills around it onto the ceiling (glow 'out')
+  //  plain – LED in a small profile along the walls, washing ceiling and wall (glow 'out' towards the wall)
+  //  line  – a profile line drawn by the user on the ceiling plan: light comes straight out of the gypsum slot
+  const SLOT_PROFILES = ['recessed', 'flat', 'shadow', 'double', 'steps'];
   function coves(r, ds) {
     ds = ds || design(r); const out = [], s = r.lights && r.lights.strip, c = r.ceiling || {};
-    const strip = s && s.on;
-    if (strip) {
+    if (s && s.on) {
       const att = ds.slabs.filter(x => x.attached && !x.beam);
-      if (att.length) for (const sl of att) for (const h of sl.holes) out.push({ line: G.offsetPoly(h, -4), y: sl.top - sl.depth + 4, top: sl.top, kind: 'cove' });
-      else if (c.design === 'island') { const sl = ds.slabs.find(x => !x.attached && !x.tablo); if (sl) out.push({ line: G.offsetPoly(sl.outer, -4), y: sl.top + 2, top: r.height, kind: 'top' }); }
-      else out.push({ line: G.offsetPoly(r.corners, -(s.offset || 15)), y: r.height - 12, top: r.height, kind: 'plain' });
+      if (att.length) for (const sl of att) for (const h of sl.holes) out.push({ line: h, closed: true, y: sl.top - sl.depth, top: sl.top, kind: 'cove', glow: 'in', drop: sl.depth });
+      else if (c.design === 'island') { const sl = ds.slabs.find(x => !x.attached && !x.tablo); if (sl) out.push({ line: sl.outer, closed: true, y: sl.top, top: r.height, kind: 'top', glow: 'out', drop: r.height - sl.top }); }
+      else out.push({ line: G.offsetPoly(r.corners, -(s.offset || 15)), closed: true, y: r.height - 12, top: r.height, kind: 'plain', glow: 'out', drop: 12 });
     }
-    for (const sl of ds.slabs) if (sl.tablo && sl.tablo.led && sl.tablo.led.on) out.push({ line: G.offsetPoly(sl.outer, -4), y: sl.top + 2, top: r.height, kind: 'top', color: sl.tablo.led.color });
-    out.forEach(o => { o.length = G.perimeter(o.line); });
+    for (const sl of ds.slabs) if (sl.tablo && sl.tablo.led && sl.tablo.led.on) out.push({ line: sl.outer, closed: true, y: sl.top, top: r.height, kind: 'top', glow: 'out', drop: r.height - sl.top, color: sl.tablo.led.color });
+    for (const ln of r.ledLines || []) if (ln.pts && ln.pts.length > 1) out.push({ line: ln.pts, closed: !!ln.closed, y: heightAt(r, G.centroid(ln.pts), ds), top: r.height, kind: 'line', glow: 'both', color: ln.color, width: ln.width || 3, id: ln.id });
+    // LED profile set into the gypsum (default): the strip runs on the gypsum itself, a few cm in from its edge
+    const prof = (s && s.profile) || 'recessed', inset = Math.max(4, Math.min(12, (s && s.inset) || 8));
+    out.forEach(o => {
+      if (o.kind === 'line') return;
+      o.slot = o.color ? ((s && s.tabloMode) || 'slot') === 'slot' : SLOT_PROFILES.includes(prof);
+      if (!o.slot) return;
+      let ln = o.line.slice(); if (G.signedArea(ln) < 0) ln.reverse();
+      const span = Math.min(...['x', 'y'].map(ax => Math.max(...ln.map(p => p[ax])) - Math.min(...ln.map(p => p[ax]))));
+      if (o.kind === 'cove') ln = G.offsetPoly(ln, inset);
+      else if (o.kind === 'top' && span > 3 * inset) ln = G.offsetPoly(ln, -inset);
+      o.line = ln; o.slotY = (o.kind === 'plain' ? r.height : o.y);
+    });
+    out.forEach(o => { o.length = o.closed ? G.perimeter(o.line) : o.line.reduce((a, p, i) => i ? a + G.dist(o.line[i - 1], p) : 0, 0); });
     return out;
   }
 
@@ -138,6 +157,6 @@
     return a;
   }
 
-  const api = { DESIGNS, TABLOS, design, tabloOutline, tabloLocal, heightAt, coves, tabloSpots, extraArea };
+  const api = { SLOT_PROFILES, DESIGNS, TABLOS, design, tabloOutline, tabloLocal, heightAt, coves, tabloSpots, extraArea };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.Ceil = api;
 })(typeof window !== 'undefined' ? window : globalThis);

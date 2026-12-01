@@ -6,7 +6,7 @@
   function defaults() {
     return {
       spots: { on: false, mode: 'count', count: 6, corners: false, cornerMargin: 40, rows: 2, cols: 3, perWall: 3, offset: 60, margin: 0, shape: 'round', size: 9, color: 'warm', codes: true, price: 0 },
-      strip: { on: false, offset: 15, color: 'warm', profile: 'cove', price: 0, profilePrice: 0 },
+      strip: { on: false, offset: 15, color: 'warm', profile: 'recessed', inset: 8, width: 3, price: 0, profilePrice: 0 },
     };
   }
 
