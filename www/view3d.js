@@ -451,34 +451,32 @@ function buildRooms(rooms, o, onTex) {
         });
       }
       const coves = window.Ceil ? window.Ceil.coves(r, cm.ds) : [];
+      const show = o.ceiling; // the light needs a ceiling to wash; without it only the profile lines are drawn
       for (const cv of coves) {
         lit = true;
         const col = lightHex(cv.color || (r.lights.strip && r.lights.strip.color));
-        const slotMode = !!cv.slot;
-        const show = o.ceiling; // the light needs a ceiling to wash; without it only the slot line is drawn
-        if (cv.kind === 'line') {
-          // recessed profile: light comes straight out of a slot in the gypsum
-          grp.add(ribbon(cv.line, cv.closed, cv.width || 3, 'center', cv.y - 0.3, new THREE.MeshBasicMaterial({ color: col, toneMapped: false, side: THREE.DoubleSide })));
-          if (show) { grp.add(ribbon(cv.line, cv.closed, 22, 'left', cv.y - 0.4, glowMat(col, 0.55))); grp.add(ribbon(cv.line, cv.closed, 22, 'right', cv.y - 0.4, glowMat(col, 0.55))); }
-        } else if (slotMode) {
-          // LED aluminium profile set INTO the gypsum: the light comes out of a thin line on the gypsum itself
-          const ln = cv.line;
-          const y = cv.slotY - 0.25, sw = r.lights.strip.width || 3;
-          grp.add(ribbon(ln, true, sw + 1.2, 'center', y + 0.05, std('#9ca3af', 0.3, { metalness: 0.8 })));      // aluminium lips
-          grp.add(ribbon(ln, true, sw, 'center', y - 0.05, new THREE.MeshBasicMaterial({ color: col, toneMapped: false, side: THREE.DoubleSide })));
-          if (show) { grp.add(ribbon(ln, true, 7, 'left', y - 0.1, glowMat(col, 0.35))); grp.add(ribbon(ln, true, 7, 'right', y - 0.1, glowMat(col, 0.35))); }
-        } else if (show) {
-          // hidden cove: the strip sits on top of the gypsum and the light spills only a little past the gypsum edge
+        if (show) {
+          // HIDDEN light: the strip sits on top of the gypsum, out of sight; only its glow is seen past the gypsum edge
           const lineDir = cv.glow === 'in' ? 'left' : 'right'; // CCW outlines: left = inside, right = outside
-          const reach = cv.kind === 'cove' ? Math.min(26, 10 + cv.drop) : cv.kind === 'plain' ? Math.max(10, (r.lights.strip.offset || 15)) : 22;
-          grp.add(ribbon(cv.line, true, reach, lineDir, cv.top - 0.5, glowMat(col, 0.7)));
+          const reach = cv.kind === 'cove' ? Math.min(30, 12 + cv.drop) : cv.kind === 'plain' ? Math.max(10, (r.lights.strip.offset || 15)) : 24;
+          grp.add(ribbon(cv.line, true, reach, lineDir, cv.top - 0.5, glowMat(col, 0.75)));
           if (cv.kind === 'cove') grp.add(wallRibbon(cv.line, cv.top - Math.min(cv.drop, 12), cv.top - 0.6, 0.4, glowMat(col, 0.8, true)));
           if (cv.kind === 'top') grp.add(wallRibbon(cv.line, cv.y, cv.top - 0.6, -0.4, glowMat(col, 0.35, true)));
           if (cv.kind === 'plain') { // the small gypsum profile that hides the strip
             cv.line.forEach((p, i) => { const q = cv.line[(i + 1) % cv.line.length], L = Math.hypot(q.x - p.x, q.y - p.y); if (L < 1) return; const dr = new THREE.Mesh(new THREE.BoxGeometry(L, 12, 2), std(r.ceilColor || '#ffffff', 0.9)); dr.position.set((p.x + q.x) / 2, H - 6, -(p.y + q.y) / 2); dr.rotation.y = Math.atan2(q.y - p.y, q.x - p.x); grp.add(dr); });
           }
         }
-        if (show && dyn < DYN_MAX) { const cc = G.centroid(cv.line); const pl = new THREE.PointLight(col, cv.kind === 'line' ? 2 : 3, 0, 2); pl.position.set(cc.x, cv.y - (cv.slot ? 70 : 15), -cc.y); grp.add(pl); dyn++; }
+        if (show && dyn < DYN_MAX) { const cc = G.centroid(cv.line); const pl = new THREE.PointLight(col, 3, 0, 2); pl.position.set(cc.x, cv.y - 15, -cc.y); grp.add(pl); dyn++; }
+      }
+      // LED PROFILE: aluminium channel set flush into a groove in the gypsum — a bright line on the gypsum face
+      const profs = window.Ceil && window.Ceil.profiles ? window.Ceil.profiles(r, cm.ds) : [];
+      for (const pf of profs) {
+        lit = true;
+        const col = lightHex(pf.color || (r.lights.profile && r.lights.profile.color)), y = pf.y - 0.25, sw = pf.width || 3;
+        grp.add(ribbon(pf.line, pf.closed, sw + 1.2, 'center', y + 0.05, std('#9ca3af', 0.3, { metalness: 0.8 })));
+        grp.add(ribbon(pf.line, pf.closed, sw, 'center', y - 0.05, new THREE.MeshBasicMaterial({ color: col, toneMapped: false, side: THREE.DoubleSide })));
+        if (show) { grp.add(ribbon(pf.line, pf.closed, 7, 'left', y - 0.1, glowMat(col, 0.35))); grp.add(ribbon(pf.line, pf.closed, 7, 'right', y - 0.1, glowMat(col, 0.35))); }
+        if (show && dyn < DYN_MAX) { const cc = G.centroid(pf.line); const pl = new THREE.PointLight(col, 2, 0, 2); pl.position.set(cc.x, pf.y - 70, -cc.y); grp.add(pl); dyn++; }
       }
     }
     if (!lit && dyn < DYN_MAX) { const cen = G.centroid(r.corners); const pl = new THREE.PointLight('#fff4e0', 6, 0, 2); pl.position.set(cen.x, H - 25, -cen.y); grp.add(pl); dyn++; }

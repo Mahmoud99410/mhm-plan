@@ -229,3 +229,6 @@ canvas.pfc { width: 100%; border-radius: 10px; touch-action: none; }
 .pat.add { border-style: dashed; font-size: 26px; }
 .carpprev [hidden] { display: none; }
 .pat.add small { font-size: 12px; } .gyc { gap: 4px; } .gyc .row { justify-content: center; }
+.warnbox { background: #fef3c7; color: #78350f; border: 1px solid #f59e0b; border-radius: 10px; padding: 8px 12px; margin: 8px 0; font-size: 13px; } .warnbox ul { margin: 4px 0 0; padding-inline-start: 18px; } tr.warnrow td { background: #fef3c7; color: #78350f; } .box.sub { background: var(--bg); }
+.startrow { gap: 6px; align-items: end; flex-wrap: wrap; background: var(--bg3); border-radius: 10px; padding: 6px 8px; } .startrow .fld { width: 110px; }
+.furnpick { margin: 6px 0; } .furnpick b { font-size: 13px; }

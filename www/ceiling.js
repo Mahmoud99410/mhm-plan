@@ -5,7 +5,7 @@
   const G = (typeof module !== 'undefined' && module.exports) ? require('./geom.js') : root.Geom;
   const Lt = () => (typeof module !== 'undefined' && module.exports) ? require('./lights.js') : root.Lights;
 
-  const DESIGNS = ['none', 'frame', 'double', 'stepped3', 'rect', 'island', 'circle', 'oval', 'octagon', 'coffered', 'cross', 'beams', 'waves', 'grooves', 'diagonal'];
+  const DESIGNS = ['none', 'frame', 'double', 'stepped3', 'rect', 'frameRound', 'stadium', 'chamfer', 'notched', 'cornersCurved', 'curvedSides', 'island', 'circle', 'ring2', 'oval', 'ovalStep', 'octagon', 'hexCenter', 'diamond', 'starCenter', 'frameCircle', 'twin', 'coffered', 'cross', 'bulkhead', 'twoSides', 'beams', 'waves', 'grooves', 'diagonal'];
   const TABLOS = ['rect', 'round', 'oval', 'ring', 'frameRect', 'cross', 'lshape', 'octagon', 'hexagon', 'diamond', 'star', 'wave', 'cloud', 'arc'];
 
   const ccw = pts => G.ensureCCW(pts);
@@ -40,14 +40,47 @@
     return { outer: ccw(place(l.outer, it.x, it.y, it.rot)), holes: (l.holes || []).map(h => ccw(place(h, it.x, it.y, it.rot))) };
   }
 
+  // the rectangle a centred design is laid out in: the whole room when it is a rectangle,
+  // otherwise its biggest rectangular part (an L-shaped room gets the design in its main arm, never across the notch)
+  function designFrame(r) {
+    const F = Lt().frame(r);
+    if (G.area(r.corners) > 0.97 * F.W * F.H) return F;
+    const a = r.corners[0], b = r.corners[1], L = G.dist(a, b) || 1, ux = (b.x - a.x) / L, uy = (b.y - a.y) / L, vx = -uy, vy = ux;
+    const loc = r.corners.map(p => ({ u: (p.x - a.x) * ux + (p.y - a.y) * uy, v: (p.x - a.x) * vx + (p.y - a.y) * vy }));
+    const us = [...new Set(loc.map(p => Math.round(p.u)))].sort((x, y) => x - y), vs = [...new Set(loc.map(p => Math.round(p.v)))].sort((x, y) => x - y);
+    const inside = (u, v) => G.pointInPoly(F.toW(u, v), r.corners);
+    let best = null;
+    // try every rectangle on the grid of corner coordinates; keep the biggest that lies fully inside the room
+    for (let i = 0; i < us.length; i++) for (let j = i + 1; j < us.length; j++) for (let k = 0; k < vs.length; k++) for (let l = k + 1; l < vs.length; l++) {
+      const u0 = us[i], u1 = us[j], v0 = vs[k], v1 = vs[l], A = (u1 - u0) * (v1 - v0); if (best && A <= best.A) continue;
+      let ok = true; const n = 8;
+      for (let x = 0; x <= n && ok; x++) for (let y = 0; y <= n && ok; y++) ok = inside(u0 + (u1 - u0) * (0.02 + 0.96 * x / n), v0 + (v1 - v0) * (0.02 + 0.96 * y / n));
+      if (ok) best = { u0, u1, v0, v1, A };
+    }
+    if (!best) return F;
+    return { u0: best.u0, u1: best.u1, v0: best.v0, v1: best.v1, W: best.u1 - best.u0, H: best.v1 - best.v0, toW: F.toW };
+  }
+  // keep every cut-out inside the room: shrink any hole that pokes through a wall
+  function fitHoles(slabs, P) {
+    const inner = G.offsetPoly(P, -8);
+    for (const sl of slabs) sl.holes = (sl.holes || []).map(h => {
+      if (h.every(p => G.pointInPoly(p, inner))) return h;
+      const c = G.centroid(h); let k = 1, q = h;
+      for (let i = 0; i < 40 && !q.every(p => G.pointInPoly(p, inner)); i++) { k *= 0.95; q = h.map(p => ({ x: G.r2(c.x + (p.x - c.x) * k), y: G.r2(c.y + (p.y - c.y) * k) })); }
+      return q;
+    });
+  }
   // whole-ceiling design → slabs + groove lines
   function design(r) {
     const c = r.ceiling || {}, H = r.height, d = c.drop || 20, w = c.width || 60, P = r.corners;
     const slabs = [], grooves = [];
     const ins = k => G.offsetPoly(P, -k);
-    const F = Lt().frame(r), toW = (u, v) => F.toW(u, v);
+    const F = designFrame(r), toW = (u, v) => F.toW(u, v);
     const frameRect = (u0, v0, u1, v1) => ccw([toW(u0, v0), toW(u1, v0), toW(u1, v1), toW(u0, v1)]);
     const cu = (F.u0 + F.u1) / 2, cv = (F.v0 + F.v1) / 2;
+    const uvPoly = arr => ccw(arr.map(([u, v]) => toW(u, v)));
+    const rrect = (u0, v0, u1, v1, R) => { const out = [], n = 8; R = Math.max(1, Math.min(R, (u1 - u0) / 2, (v1 - v0) / 2)); const arc = (cx, cy, a0) => { for (let i = 0; i <= n; i++) { const t = a0 + i / n * Math.PI / 2; out.push([cx + Math.cos(t) * R, cy + Math.sin(t) * R]); } };
+      arc(u1 - R, v0 + R, -Math.PI / 2); arc(u1 - R, v1 - R, 0); arc(u0 + R, v1 - R, Math.PI / 2); arc(u0 + R, v0 + R, Math.PI); return out; };
     const att = (holes, depth, outer) => slabs.push({ outer: outer || P, holes, top: H, depth: depth || d, attached: true });
     switch (c.design) {
       case 'frame': att([ins(w)]); break;
@@ -80,9 +113,32 @@
         for (let i = n; i >= 0; i--) { const u = iu0 + (iu1 - iu0) * i / n; hole.push(toW(u, iv1 + amp * Math.sin(i / n * Math.PI * 4))); }
         att([ccw(hole)]); break;
       }
+      case 'frameRound': att([uvPoly(rrect(F.u0 + w, F.v0 + w, F.u1 - w, F.v1 - w, Math.min(F.W, F.H) * 0.18))]); break;
+      case 'stadium': { const iu0 = F.u0 + w, iu1 = F.u1 - w, iv0 = F.v0 + w, iv1 = F.v1 - w, R = (iv1 - iv0) / 2; att([uvPoly(rrect(iu0, iv0, iu1, iv1, Math.min(R, (iu1 - iu0) / 2)))]); break; }
+      case 'chamfer': { const iu0 = F.u0 + w, iu1 = F.u1 - w, iv0 = F.v0 + w, iv1 = F.v1 - w, k = Math.min(iu1 - iu0, iv1 - iv0) * 0.2; att([uvPoly([[iu0 + k, iv0], [iu1 - k, iv0], [iu1, iv0 + k], [iu1, iv1 - k], [iu1 - k, iv1], [iu0 + k, iv1], [iu0, iv1 - k], [iu0, iv0 + k]])]); break; }
+      case 'notched': { const iu0 = F.u0 + w, iu1 = F.u1 - w, iv0 = F.v0 + w, iv1 = F.v1 - w, k = Math.min(iu1 - iu0, iv1 - iv0) * 0.15;
+        att([uvPoly([[iu0 + k, iv0], [iu1 - k, iv0], [iu1 - k, iv0 + k], [iu1, iv0 + k], [iu1, iv1 - k], [iu1 - k, iv1 - k], [iu1 - k, iv1], [iu0 + k, iv1], [iu0 + k, iv1 - k], [iu0, iv1 - k], [iu0, iv0 + k], [iu0 + k, iv0 + k]])]); break; }
+      case 'cornersCurved': { const iu0 = F.u0 + w, iu1 = F.u1 - w, iv0 = F.v0 + w, iv1 = F.v1 - w, R = Math.min(iu1 - iu0, iv1 - iv0) * 0.22, out = [], n = 10;
+        const corner = (cx, cy, a0) => { for (let i = 0; i <= n; i++) { const t = a0 - i / n * Math.PI / 2; out.push([cx + Math.cos(t) * R, cy + Math.sin(t) * R]); } };
+        corner(iu0, iv0, Math.PI / 2); corner(iu1, iv0, Math.PI); corner(iu1, iv1, Math.PI * 1.5); corner(iu0, iv1, 0);
+        att([uvPoly(out)]); break; }
+      case 'curvedSides': { const iu0 = F.u0 + w, iu1 = F.u1 - w, iv0 = F.v0 + w, iv1 = F.v1 - w, bulge = Math.min(w * 0.8, (iv1 - iv0) * 0.15), n = 24, out = [];
+        for (let i = 0; i <= n; i++) { const u = iu0 + (iu1 - iu0) * i / n; out.push([u, iv0 + bulge * Math.sin(i / n * Math.PI)]); }
+        for (let i = n; i >= 0; i--) { const u = iu0 + (iu1 - iu0) * i / n; out.push([u, iv1 - bulge * Math.sin(i / n * Math.PI)]); }
+        att([uvPoly(out)]); break; }
+      case 'ring2': { const R = Math.max(40, Math.min(F.W, F.H) / 2 - w), cc = toW(cu, cv), R2 = Math.max(25, R * 0.62); att([ccw(ellipse(cc.x, cc.y, R, R, 64))]); att([ccw(ellipse(cc.x, cc.y, R2, R2, 64))], d / 2, ccw(ellipse(cc.x, cc.y, R, R, 64))); break; }
+      case 'ovalStep': { const cc = toW(cu, cv), a = Math.max(40, F.W / 2 - w), b = Math.max(30, F.H / 2 - w), ang = Math.atan2(P[1].y - P[0].y, P[1].x - P[0].x); const o1 = ccw(ellipse(cc.x, cc.y, Math.max(40, a - w * 0.4), Math.max(30, b - w * 0.4), 72, ang)); att([ins(w)]); att([o1], d / 2, ins(w)); break; }
+      case 'hexCenter': { const a = Math.max(40, F.W / 2 - w), b = Math.max(30, F.H / 2 - w), k = a * 0.3; att([uvPoly([[cu - a + k, cv - b], [cu + a - k, cv - b], [cu + a, cv], [cu + a - k, cv + b], [cu - a + k, cv + b], [cu - a, cv]])]); break; }
+      case 'diamond': { const a = Math.max(40, F.W / 2 - w), b = Math.max(30, F.H / 2 - w); att([ins(w)]); att([uvPoly([[cu, cv - b * 0.8], [cu + a * 0.8, cv], [cu, cv + b * 0.8], [cu - a * 0.8, cv]])], d / 2, ins(w)); break; }
+      case 'starCenter': { const R = Math.max(40, Math.min(F.W, F.H) / 2 - w), out = []; for (let i = 0; i < 16; i++) { const t = -Math.PI / 2 + i * Math.PI / 8, rr = i % 2 ? R * 0.62 : R; out.push([cu + Math.cos(t) * rr, cv + Math.sin(t) * rr]); } att([uvPoly(out)]); break; }
+      case 'frameCircle': { att([ins(w)]); const cc = toW(cu, cv), R = Math.max(30, Math.min(F.W, F.H) / 2 - w * 2.2); slabs.push({ outer: ccw(ellipse(cc.x, cc.y, R, R, 64)), holes: [], top: H - d * 0.6, depth: 8, attached: false }); break; }
+      case 'twin': { const iu0 = F.u0 + w, iu1 = F.u1 - w, iv0 = F.v0 + w, iv1 = F.v1 - w, b = Math.max(20, w * 0.6), mid = (iu0 + iu1) / 2; att([frameRect(iu0, iv0, mid - b / 2, iv1), frameRect(mid + b / 2, iv0, iu1, iv1)]); break; }
+      case 'bulkhead': { const bw = Math.max(40, w * 1.4); slabs.push({ outer: frameRect(F.u0, F.v0, F.u1, F.v0 + bw), holes: [], top: H, depth: d * 1.5, attached: true, beam: true }); break; }
+      case 'twoSides': { const bw = Math.max(40, w * 1.2); slabs.push({ outer: frameRect(F.u0, F.v0, F.u1, F.v0 + bw), holes: [], top: H, depth: d, attached: true, beam: true }); slabs.push({ outer: frameRect(F.u0, F.v1 - bw, F.u1, F.v1), holes: [], top: H, depth: d, attached: true, beam: true }); break; }
       case 'grooves': { const n = Math.max(2, Math.round(F.W / 80)); for (let i = 1; i < n; i++) grooves.push([toW(F.u0 + i * F.W / n, F.v0 + 10), toW(F.u0 + i * F.W / n, F.v1 - 10)]); break; }
       case 'diagonal': { for (let k = -F.H; k < F.W; k += 70) { const t0 = Math.max(10 - k, 10), t1 = Math.min(F.W - 10 - k, F.H - 10); if (t1 - t0 > 20) grooves.push([toW(F.u0 + k + t0, F.v0 + t0), toW(F.u0 + k + t1, F.v0 + t1)]); } break; }
     }
+    fitHoles(slabs, P);
     // standalone tablos
     for (const it of r.ceilItems || []) { const o = tabloOutline(it); slabs.push({ outer: o.outer, holes: o.holes, top: H - (it.drop || 0), depth: it.thick || 10, attached: false, tablo: it }); }
     return { slabs, grooves };
@@ -101,7 +157,8 @@
   //  top   – LED hidden on top of a floating tablo/island, light spills around it onto the ceiling (glow 'out')
   //  plain – LED in a small profile along the walls, washing ceiling and wall (glow 'out' towards the wall)
   //  line  – a profile line drawn by the user on the ceiling plan: light comes straight out of the gypsum slot
-  const SLOT_PROFILES = ['recessed', 'flat', 'shadow', 'double', 'steps'];
+  // HIDDEN light (إنارة مخفية): the LED sits out of sight on top of / behind the gypsum and washes the ceiling
+  // [{line, closed, y, top, kind: cove|top|plain, glow, drop, color, length}]
   function coves(r, ds) {
     ds = ds || design(r); const out = [], s = r.lights && r.lights.strip, c = r.ceiling || {};
     if (s && s.on) {
@@ -110,20 +167,30 @@
       else if (c.design === 'island') { const sl = ds.slabs.find(x => !x.attached && !x.tablo); if (sl) out.push({ line: sl.outer, closed: true, y: sl.top, top: r.height, kind: 'top', glow: 'out', drop: r.height - sl.top }); }
       else out.push({ line: G.offsetPoly(r.corners, -(s.offset || 15)), closed: true, y: r.height - 12, top: r.height, kind: 'plain', glow: 'out', drop: 12 });
     }
-    for (const sl of ds.slabs) if (sl.tablo && sl.tablo.led && sl.tablo.led.on) out.push({ line: sl.outer, closed: true, y: sl.top, top: r.height, kind: 'top', glow: 'out', drop: r.height - sl.top, color: sl.tablo.led.color });
-    for (const ln of r.ledLines || []) if (ln.pts && ln.pts.length > 1) out.push({ line: ln.pts, closed: !!ln.closed, y: heightAt(r, G.centroid(ln.pts), ds), top: r.height, kind: 'line', glow: 'both', color: ln.color, width: ln.width || 3, id: ln.id });
-    // LED profile set into the gypsum (default): the strip runs on the gypsum itself, a few cm in from its edge
-    const prof = (s && s.profile) || 'recessed', inset = Math.max(4, Math.min(12, (s && s.inset) || 8));
-    out.forEach(o => {
-      if (o.kind === 'line') return;
-      o.slot = o.color ? ((s && s.tabloMode) || 'slot') === 'slot' : SLOT_PROFILES.includes(prof);
-      if (!o.slot) return;
-      let ln = o.line.slice(); if (G.signedArea(ln) < 0) ln.reverse();
-      const span = Math.min(...['x', 'y'].map(ax => Math.max(...ln.map(p => p[ax])) - Math.min(...ln.map(p => p[ax]))));
-      if (o.kind === 'cove') ln = G.offsetPoly(ln, inset);
-      else if (o.kind === 'top' && span > 3 * inset) ln = G.offsetPoly(ln, -inset);
-      o.line = ln; o.slotY = (o.kind === 'plain' ? r.height : o.y);
-    });
+    for (const sl of ds.slabs) if (sl.tablo && sl.tablo.led && sl.tablo.led.on && sl.tablo.led.mode !== 'profile') out.push({ line: sl.outer, closed: true, y: sl.top, top: r.height, kind: 'top', glow: 'out', drop: r.height - sl.top, color: sl.tablo.led.color });
+    out.forEach(o => { o.length = G.perimeter(o.line); });
+    return out;
+  }
+  // LED PROFILE (بروفايل): an aluminium profile set into a groove cut in the gypsum — the light is a flush line on the gypsum face
+  // [{line, closed, y, color, width, length, src: gyp|wall|tablo|drawn, id}]
+  function profiles(r, ds) {
+    ds = ds || design(r); const out = [], pf = r.lights && r.lights.profile;
+    const inset = pf ? Math.max(3, pf.inset || 8) : 8;
+    if (pf && pf.on) {
+      const att = ds.slabs.filter(x => x.attached && !x.beam);
+      if (pf.where === 'gyp' && att.length) {
+        for (const sl of att) for (const h of sl.holes) { const hh = G.ensureCCW(h); out.push({ line: G.offsetPoly(hh, inset), closed: true, y: sl.top - sl.depth, src: 'gyp' }); }
+      } else {
+        const ln = G.offsetPoly(r.corners, -Math.max(5, pf.offset || 30));
+        out.push({ line: ln, closed: true, y: heightAt(r, ln[0], ds), src: 'wall' });
+      }
+      out.forEach(o => { o.color = pf.color; o.width = pf.width || 3; });
+    }
+    for (const sl of ds.slabs) if (sl.tablo && sl.tablo.led && sl.tablo.led.on && sl.tablo.led.mode === 'profile') {
+      const o = G.ensureCCW(sl.outer), xs = o.map(p => p.x), ys = o.map(p => p.y), span = Math.min(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys));
+      out.push({ line: span > 3 * inset ? G.offsetPoly(o, -inset) : o, closed: true, y: sl.top - sl.depth, src: 'tablo', color: sl.tablo.led.color, width: (pf && pf.width) || 3 });
+    }
+    for (const ln of r.ledLines || []) if (ln.pts && ln.pts.length > 1) out.push({ line: ln.pts, closed: !!ln.closed, y: heightAt(r, G.centroid(ln.pts), ds), src: 'drawn', color: ln.color, width: ln.width || 3, id: ln.id });
     out.forEach(o => { o.length = o.closed ? G.perimeter(o.line) : o.line.reduce((a, p, i) => i ? a + G.dist(o.line[i - 1], p) : 0, 0); });
     return out;
   }
@@ -157,6 +224,6 @@
     return a;
   }
 
-  const api = { SLOT_PROFILES, DESIGNS, TABLOS, design, tabloOutline, tabloLocal, heightAt, coves, tabloSpots, extraArea };
+  const api = { profiles, DESIGNS, TABLOS, design, tabloOutline, tabloLocal, heightAt, coves, tabloSpots, extraArea };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.Ceil = api;
 })(typeof window !== 'undefined' ? window : globalThis);

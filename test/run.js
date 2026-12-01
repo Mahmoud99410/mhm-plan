@@ -61,8 +61,8 @@ const C = require('../www/ceiling.js');
 const cr = { corners: G.rectCorners(500, 400), height: 300, labels: ['A','B','C','D'], openings: [], lights: Lt.defaults(), ceiling: { design: 'frame', width: 60, drop: 20 } };
 let ds = C.design(cr); eq(ds.slabs.length, 1, 'frame slab'); eq(C.heightAt(cr, { x: 30, y: 30 }), 280, 'under frame'); eq(C.heightAt(cr, { x: 250, y: 200 }), 300, 'recess');
 eq(C.extraArea(cr), (380 + 280) * 2 * 20, 'frame extra');
-cr.lights.strip.on = true; eq(Lt.strip(cr).length, (396 + 296) * 2, 'LED profile 8cm into the gypsum frame');
-cr.lights.strip.profile = 'cove'; eq(Lt.strip(cr).length, (380 + 280) * 2, 'hidden cove along the frame edge'); cr.lights.strip.profile = 'recessed';
+cr.lights.strip.on = true; eq(Lt.strip(cr).length, (380 + 280) * 2, 'hidden cove along the frame edge');
+cr.lights.profile.on = true; eq(Lt.profile(cr).length, (396 + 296) * 2, 'engraved profile 8cm into the gypsum frame'); cr.lights.profile.where = 'wall'; eq(Lt.profile(cr).length, (440 + 340) * 2, 'engraved profile 30cm from walls'); cr.lights.profile.on = false;
 { const k = C.tabloLocal({ shape: 'custom', w: 200, d: 100, pts: [[-.5,-.5],[.5,-.5],[.5,.5],[-.5,.5]] }); eq(Math.round(G.area(k.outer)), 20000, 'custom tablo from photo'); }
 for (const d of C.DESIGNS) { cr.ceiling.design = d; const x = C.design(cr); assert.ok(x.slabs.every(s => s.outer.length >= 3), d); }
 cr.ceiling.design = 'none'; cr.ceilItems = [{ id: 't1', shape: 'rect', w: 200, d: 100, x: 250, y: 200, rot: 0, drop: 30, thick: 10, led: { on: true }, spots: { n: 4 } }];

@@ -153,7 +153,9 @@
     let ds = null; try { ds = Cl.design(r); } catch (e) { ds = null; }
     if (ds) for (const sl of ds.slabs) { x.beginPath(); [sl.outer].concat(sl.holes || []).forEach(pp => pp.forEach((p, i) => { const [px, py] = X(p); i ? x.lineTo(px, py) : x.moveTo(px, py); })); x.closePath(); x.fillStyle = sl.tablo ? 'rgba(148,163,184,.35)' : 'rgba(203,213,225,.55)'; x.fill('evenodd'); x.strokeStyle = '#64748b'; x.lineWidth = 2; x.stroke(); }
     // LED
-    for (const cv of Cl.coves(r, ds || undefined)) { x.save(); x.strokeStyle = colHex(cv.color || r.lights.strip.color); x.shadowColor = x.strokeStyle; x.shadowBlur = 10; x.lineWidth = 6; x.beginPath(); cv.line.forEach((p, i) => { const [px, py] = X(p); i ? x.lineTo(px, py) : x.moveTo(px, py); }); if (cv.closed !== false) x.closePath(); x.stroke(); x.restore(); x.strokeStyle = '#92400e'; x.lineWidth = 1.5; x.stroke(); }
+    const path = (ln, closed) => { x.beginPath(); ln.forEach((p, i) => { const [px, py] = X(p); i ? x.lineTo(px, py) : x.moveTo(px, py); }); if (closed !== false) x.closePath(); };
+    for (const cv of Cl.coves(r, ds || undefined)) { path(cv.line, true); x.save(); x.setLineDash([12, 7]); x.strokeStyle = colHex(cv.color || r.lights.strip.color); x.shadowColor = x.strokeStyle; x.shadowBlur = 10; x.lineWidth = 6; x.stroke(); x.restore(); }
+    for (const pf of Cl.profiles(r, ds || undefined)) { path(pf.line, pf.closed); x.strokeStyle = '#334155'; x.lineWidth = 9; x.stroke(); x.save(); x.strokeStyle = colHex(pf.color || r.lights.profile.color); x.shadowColor = x.strokeStyle; x.shadowBlur = 8; x.lineWidth = 5; x.stroke(); x.restore(); }
     // walls & corners
     const W = G.walls(r), n = r.corners.length;
     x.font = 'bold 22px ' + FONT; x.textAlign = 'center'; x.textBaseline = 'middle';
@@ -185,7 +187,7 @@
     return c;
   }
 
-  async function techRoom(doc, r, o, ctx, o3) {
+  async function techRoom(doc, r, o, ctx, o3, rImg) {
     const t = ctx.t, Lt = root.Lights, Cl = root.Ceil, S = ctx.S, W = G.walls(r);
     // ---- 3D views ----
     const views = [], caps = [];
@@ -194,7 +196,7 @@
     if (o.vIn) W.forEach((wl, i) => { views.push({ kind: 'in', wall: i }); caps.push(t('inside') + ' — ' + t('facingWall') + ' ' + wl.code); });
     if (o.vCeil) { views.push({ kind: 'ceil' }); caps.push(t('inside') + ' — ' + t('lookUp')); }
     if (views.length && root.View3D && root.View3D.renderViews) {
-      const urls = root.View3D.renderViews([r], Object.assign({}, o3, { furniture: true, lights: true }), 900, 640, views);
+      const urls = root.View3D.renderViews([rImg || r], Object.assign({}, o3, { lights: true }), 900, 640, views);
       const imgs = []; for (const u of urls) imgs.push(await loadImg(u));
       doc.heading('📷 ' + t('roomViews'), 2); doc.imageGrid(imgs, caps, 2);
     }
@@ -210,8 +212,8 @@
       if (rows.length) doc.table([{ label: t('item'), w: 2 }, { label: t('details'), w: 4, num: 1 }, { label: t('color'), w: 2, num: 1 }], rows);
     }
     // ---- ceiling: lights & gypsum ----
-    const sp = Lt.allSpots(r), covs = Cl ? Cl.coves(r) : [];
-    if (o.tLight && (sp.length || covs.length || (r.ceilItems || []).length || (r.ceiling && r.ceiling.design !== 'none'))) {
+    const sp = Lt.allSpots(r), covs = Cl ? Cl.coves(r) : [], profs = Cl ? Cl.profiles(r) : [];
+    if (o.tLight && (sp.length || covs.length || profs.length || (r.ceilItems || []).length || (r.ceiling && r.ceiling.design !== 'none'))) {
       doc.newPage(); doc.heading('💡 ' + t('ceilPlan'), 2);
       doc.text(t('ceilPlanNote'), { size: 17, color: '#64748b' });
       doc.image(ceilingCanvas(r, 1100, 900), 1100, 900);
@@ -219,15 +221,18 @@
         const s = r.lights.spots;
         doc.text('• ' + t('spots') + ': ' + sp.length + ' · ' + t('color') + ': ' + colTxt(s.color) + ' · ' + t('shapeL') + ': ' + t(s.shape) + ' · Ø ' + G.fmtNum(s.size) + ' cm', { size: 19, color: '#334155' });
         const info = Lt.spots(r).info;
+        if (info && info.mode === 'frame') doc.text('• ' + t('onGypBand') + ' · ' + t('fromWall') + ' ' + G.fmtNum(info.fromWall, 1) + ' cm · ' + t('gapBetween') + ' ≈ ' + G.fmtNum(info.gap, 1) + ' cm', { size: 19, color: '#334155' });
+        { const ws = Lt.check(r); if (ws.length) { doc.text('⚠ ' + t('spotWarnTitle'), { size: 19, bold: true, color: '#b45309' }); ws.forEach(w => doc.text('   ' + w.code + ' — ' + t(w.key) + (w.v != null ? ' (' + G.fmtNum(w.v, 1) + ' cm)' : ''), { size: 17, color: '#b45309' })); } }
         if (info && info.mode === 'grid') doc.text('• ' + t('gapBetween') + ' ' + G.fmtNum(info.gapU, 1) + ' × ' + G.fmtNum(info.gapV, 1) + ' cm · ' + t('fromWall') + ' ' + G.fmtNum(info.edgeU, 1) + ' / ' + G.fmtNum(info.edgeV, 1) + ' cm', { size: 19, color: '#334155' });
         // gap to the nearest other spot
         const near = p => { let m = Infinity; for (const q of sp) if (q !== p) m = Math.min(m, G.dist(p, q)); return m; };
         doc.table([{ label: t('code'), w: 1.2 }, { label: t('fromWalls') + ' (cm)', w: 4, num: 1 }, { label: t('nearestSpot') + ' cm', w: 1.8, num: 1 }, { label: t('heightFloor'), w: 1.6, num: 1 }],
           sp.map(p => [p.code || '', fw(r, p), isFinite(near(p)) ? G.fmtNum(near(p), 1) : '—', G.fmtNum(p.h || (Cl ? Cl.heightAt(r, p) : r.height), 1)]), { size: 17 });
       }
-      if (covs.length) {
-        doc.table([{ label: 'LED', w: 2.2 }, { label: t('length') + ' m', w: 1.4, num: 1 }, { label: t('color'), w: 2, num: 1 }, { label: t('details'), w: 3.4, num: 1 }],
-          covs.map(cv => [cv.kind === 'line' ? t('ledLine') : cv.slot ? t('p_recessed') : t('hiddenLight'), G.fmtNum(cv.length / 100, 2), colTxt(cv.color || r.lights.strip.color), cv.slot ? t('insetGyp') + ' ' + G.fmtNum(r.lights.strip.inset || 8) + ' cm · ' + t('slotWidth') + ' ' + G.fmtNum(r.lights.strip.width || 3) : (cv.kind === 'line' ? (cv.closed ? t('closedLine') : t('openLine')) : '')]), { size: 17 });
+      if (covs.length || profs.length) {
+        const rows = covs.map(cv => [t('hiddenLight'), G.fmtNum(cv.length / 100, 2), colTxt(cv.color || r.lights.strip.color), cv.kind === 'cove' ? t('hidCove') : cv.kind === 'top' ? t('hidTop') : t('hidWall') + ' ' + G.fmtNum(r.lights.strip.offset || 15) + ' cm'])
+          .concat(profs.map(pf => [t('engravedProfile'), G.fmtNum(pf.length / 100, 2), colTxt(pf.color || r.lights.profile.color), (pf.src === 'gyp' ? t('insetGyp') + ' ' + G.fmtNum(r.lights.profile.inset || 8) + ' cm' : pf.src === 'wall' ? t('offsetWall') + ' ' + G.fmtNum(r.lights.profile.offset || 30) + ' cm' : pf.src === 'tablo' ? t('tablos') : t('ledLine') + (pf.closed ? '' : ' (' + t('openLine') + ')')) + ' · ' + t('slotWidth') + ' ' + G.fmtNum(pf.width || 3)]));
+        doc.table([{ label: 'LED', w: 2.4 }, { label: t('length') + ' m', w: 1.3, num: 1 }, { label: t('color'), w: 2, num: 1 }, { label: t('details'), w: 3.6, num: 1 }], rows, { size: 17 });
       }
     }
     if (o.tGyp && ((r.ceiling && r.ceiling.design !== 'none') || (r.ceilItems || []).length)) {
@@ -254,7 +259,9 @@
     const rtl = S.lang === 'ar', unit = S.unit, o = P.pdf;
     const rooms = P.rooms.filter(r => o.rooms[r.id] !== false);
     const doc = new Doc(rtl, P.name);
-    const o3 = { walls: true, windows: o.windows, doors: o.doors, columns: o.columns, labels: o.labels, ceiling: false, columnSize: S.colSize, colColor: S.colColor, colMode: S.colMode, lib: S.library, calc: P.calc, furniture: true, lightsOn: true };
+    const o3 = { walls: true, windows: o.windows, doors: o.doors, columns: !!o.colColored, labels: o.labels, ceiling: false, columnSize: S.colSize, colColor: S.colColor, colMode: S.colMode, lib: S.library, calc: P.calc, furniture: o.furnImg !== false, lightsOn: true };
+    // what the pictures show: furniture the user switched off is left out of every 3D image
+    const hideF = o.hideFurn || {}, imgRoom = r => Object.assign({}, r, { furniture: o.furnImg === false ? [] : (r.furniture || []).filter(f => !hideF[f.id]) });
     const has3d = !!(root.View3D && root.View3D.render);
     const tick = () => new Promise(r => setTimeout(r, 0));
 
@@ -270,7 +277,7 @@
         sums.map(({ r, s }) => [r.name, (ctx.typeLabel ? ctx.typeLabel(r.type) : r.type), G.fmtNum(s.net), G.fmtNum(s.gross), G.fmtNum(s.perimeter), G.fmtLen(r.height, unit), G.fmtNum(s.wallsNet)]));
     }
     if (o.house && rooms.length) { doc.ensure(1040); doc.heading(t('optHouse'), 2); doc.image(planCanvas(rooms, 1100, 900, unit, t), 1100, 900); }
-    if (o.house3d && has3d && rooms.length) { await tick(); doc.ensure(860); doc.heading(t('optHouse3d'), 2); const img = await loadImg(root.View3D.render(rooms, o3, 1100, 720)); doc.image(img, 1100, 720); }
+    if (o.house3d && has3d && rooms.length) { await tick(); doc.ensure(860); doc.heading(t('optHouse3d'), 2); const img = await loadImg(root.View3D.render(rooms.map(imgRoom), o3, 1100, 720)); doc.image(img, 1100, 720); }
 
     // ---- rooms ----
     for (const r of rooms) {
@@ -287,13 +294,14 @@
         const sp = root.Lights ? root.Lights.spots(r) : { pts: [] }, st = root.Lights ? root.Lights.strip(r) : null;
         if (sp.info && sp.info.mode === 'grid') bits.push(t('spots') + ': ' + sp.info.count + ' (' + sp.info.rows + '×' + sp.info.cols + ') · ' + t('gapBetween') + ' ' + G.fmtNum(sp.info.gapU, 1) + ' × ' + G.fmtNum(sp.info.gapV, 1) + ' cm · ' + t('fromWall') + ' ' + G.fmtNum(sp.info.edgeU, 1) + ' / ' + G.fmtNum(sp.info.edgeV, 1) + ' cm · ' + lcName(r.lights.spots.color));
         if (sp.info && sp.info.mode === 'perimeter') bits.push(t('spots') + ': ' + sp.info.count + ' · ' + t('fromWall') + ' ' + G.fmtNum(sp.info.offset) + ' cm · ' + sp.info.walls.map((w, i) => G.walls(r)[i].code + ' ' + t('gapBetween') + ' ' + G.fmtNum(w.gap, 1)).join(' • '));
+        const pfl = root.Lights && root.Lights.profile ? root.Lights.profile(r) : null; if (pfl) bits.push(t('engravedProfile') + ': ' + G.fmtNum(pfl.length / 100) + ' m · ' + lcName(r.lights.profile.color));
         if (st) bits.push(t('hiddenLight') + ': LED ' + G.fmtNum(st.length / 100) + ' m · ' + t('profileLen') + ' ' + G.fmtNum(st.profileLength / 100) + ' m · ' + lcName(r.lights.strip.color));
         bits.forEach(b => doc.text('• ' + b, { size: 19, color: '#334155' }));
         if ((r.furniture || []).length) doc.table([{ label: t('furniture'), w: 3 }, { label: t('size') + ' cm', w: 3, num: 1 }, { label: t('color'), w: 2, num: 1 }], r.furniture.map(f => [f.name, G.fmtNum(f.w) + '×' + G.fmtNum(f.d) + '×' + G.fmtNum(f.h), f.color]), { size: 17 });
       }
       if (o.roomPlans) doc.image(planCanvas([r], 1000, 700, unit, t), 1000, 700);
-      if (o.room3d && has3d) { const img = await loadImg(root.View3D.render([r], o3, 1000, 640)); doc.image(img, 1000, 640); }
-      if (has3d || o.tLight) await techRoom(doc, r, o, ctx, o3);
+      if (o.room3d && has3d) { const img = await loadImg(root.View3D.render([imgRoom(r)], o3, 1000, 640)); doc.image(img, 1000, 640); }
+      if (has3d || o.tLight) await techRoom(doc, r, o, ctx, o3, imgRoom(r));
       // walls table
       const W = G.walls(r);
       doc.table([{ label: t('wall'), w: 1.4 }, { label: t('length'), w: 2, num: 1 }, { label: t('angle'), w: 2, num: 1 }, { label: 'm² ' + t('gross').split(' ')[0], w: 2, num: 1 }, { label: t('openings') + ' m²', w: 2, num: 1 }, { label: t('net') + ' m²', w: 2, num: 1 }],
