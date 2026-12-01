@@ -96,18 +96,32 @@
         });
       }
     }
-    // furniture
-    if (opts.furniture !== false) for (const r of rooms) for (const f of r.furniture || []) drawFurniture(ctx, v, f, pal, fs, opts);
+    // furniture (floor view only)
+    if (opts.furniture !== false && !opts.ceilingView) for (const r of rooms) for (const f of r.furniture || []) drawFurniture(ctx, v, f, pal, fs, opts);
+    // gypsum ceiling design outlines (ceiling view)
+    if (opts.ceilingView) for (const r of rooms) drawCeiling(ctx, v, r, pal);
+    // sockets / switches
+    if (!opts.ceilingView && opts.sockets !== false) for (const r of rooms) drawSockets(ctx, v, r, fs);
+    // selected opening: dimension chain along its wall
+    if (opts.selOp) { const r = rooms.find(x => x.id === opts.selOp.roomId); const op = r && r.openings.find(o => o.id === opts.selOp.id); if (op) opDims(ctx, v, r, op, pal, opts); }
     // ceiling lighting layer
     if (opts.lights !== false && root.Lights) for (const r of rooms) {
       const st = root.Lights.strip(r);
       if (st) { ctx.beginPath(); pathPoly(ctx, v, st.line); ctx.setLineDash([8, 5]); ctx.strokeStyle = (root.Lights.KELVIN[r.lights.strip.color] || {}).hex || '#ffd08a'; ctx.lineWidth = 3; ctx.shadowColor = ctx.strokeStyle; ctx.shadowBlur = 8; ctx.stroke(); ctx.shadowBlur = 0; ctx.setLineDash([]); }
       const sp = root.Lights.spots(r); if (!sp.pts.length) continue;
+      const showCodes = opts.ceilingView || opts.selectedId === r.id;
       const k = (root.Lights.KELVIN[r.lights.spots.color] || {}).hex || '#ffd08a', rad = Math.max(4, (r.lights.spots.size || 9) * v.scale / 2);
       for (const p of sp.pts) {
         const s0 = toS(v, p);
         ctx.beginPath(); if (r.lights.spots.shape === 'square') ctx.rect(s0.x - rad, s0.y - rad, rad * 2, rad * 2); else ctx.arc(s0.x, s0.y, rad, 0, 7);
         ctx.fillStyle = k; ctx.shadowColor = k; ctx.shadowBlur = 10; ctx.fill(); ctx.shadowBlur = 0; ctx.lineWidth = 1.2; ctx.strokeStyle = '#78350f'; ctx.stroke();
+        if (showCodes && p.code) { ctx.font = 'bold ' + Math.round(9 * fs) + 'px system-ui'; ctx.fillStyle = pal.text; ctx.textAlign = 'center'; ctx.textBaseline = 'top'; ctx.fillText(p.code, s0.x, s0.y + rad + 2); }
+      }
+      // spacing dimensions between the first spots (ceiling view)
+      if (opts.ceilingView && sp.info && sp.info.mode === 'grid' && sp.pts.length > 1) {
+        const a = sp.pts[0], row = sp.pts.filter(q => q.row === a.row), col = sp.pts.filter(q => q.col === a.col);
+        if (row[1]) { const s1 = toS(v, row[0]), s2 = toS(v, row[1]); pill(ctx, root.Geom.fmtNum(sp.info.gapU, 1), (s1.x + s2.x) / 2, (s1.y + s2.y) / 2 - 12, '#111827', '#fde68a', 'bold ' + Math.round(10 * fs) + 'px system-ui'); }
+        if (col[1]) { const s1 = toS(v, col[0]), s2 = toS(v, col[1]); pill(ctx, root.Geom.fmtNum(sp.info.gapV, 1), (s1.x + s2.x) / 2 + 18, (s1.y + s2.y) / 2, '#111827', '#fde68a', 'bold ' + Math.round(10 * fs) + 'px system-ui'); }
       }
     }
     // labels: corners, wall lengths, names
@@ -163,6 +177,42 @@
     ctx.lineWidth = f.id === opts.selFurn ? 3 : 1.5; ctx.strokeStyle = f.id === opts.selFurn ? pal.wallSel : '#1f2937'; ctx.beginPath(); pathPoly(ctx, v, P); ctx.stroke();
     const c = toS(v, { x: f.x, y: f.y });
     if (Math.min(f.w, f.d) * v.scale > 24) { ctx.font = 'bold ' + Math.round(11 * fs) + 'px system-ui'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillStyle = '#111827'; ctx.fillText(f.name, c.x, c.y - 6 * fs); ctx.font = Math.round(9 * fs) + 'px system-ui'; ctx.fillText(Math.round(f.w) + '×' + Math.round(f.d), c.x, c.y + 7 * fs); }
+  }
+
+  function drawCeiling(ctx, v, r, pal) {
+    const c = r.ceiling || {}; if (!c.design || c.design === 'none') return;
+    const w = c.width || 60, line = (pts, dash) => { ctx.beginPath(); pathPoly(ctx, v, pts); ctx.setLineDash(dash || []); ctx.lineWidth = 2; ctx.strokeStyle = pal.wallSel; ctx.stroke(); ctx.setLineDash([]); };
+    const fill = (pts, a) => { ctx.beginPath(); pathPoly(ctx, v, r.corners); pathPoly(ctx, v, pts.slice().reverse()); ctx.globalAlpha = a; ctx.fillStyle = pal.wallSel; ctx.fill('evenodd'); ctx.globalAlpha = 1; };
+    const ins = k => G.offsetPoly(r.corners, -k);
+    if (['frame', 'double', 'rect'].includes(c.design)) { fill(ins(w), 0.18); line(ins(w)); }
+    if (c.design === 'double') line(ins(w * 1.5), [6, 4]);
+    if (c.design === 'rect') line(ins(w + 12), [3, 3]);
+    if (c.design === 'island') { ctx.beginPath(); pathPoly(ctx, v, ins(w)); ctx.globalAlpha = 0.2; ctx.fillStyle = pal.wallSel; ctx.fill(); ctx.globalAlpha = 1; line(ins(w)); }
+    if (c.design === 'circle') { const cen = G.centroid(r.corners), f = root.Lights.frame(r), R = Math.max(30, Math.min(f.W, f.H) / 2 - w), s0 = toS(v, cen); ctx.beginPath(); ctx.arc(s0.x, s0.y, R * v.scale, 0, 7); ctx.lineWidth = 2; ctx.strokeStyle = pal.wallSel; ctx.stroke(); }
+    if (c.design === 'grooves') { const f = root.Lights.frame(r), n = Math.max(2, Math.round(f.W / 80)); for (let i = 1; i < n; i++) { const a = toS(v, f.toW(f.u0 + i * f.W / n, f.v0 + 10)), b = toS(v, f.toW(f.u0 + i * f.W / n, f.v1 - 10)); ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.lineWidth = 2; ctx.strokeStyle = pal.wallSel; ctx.stroke(); } }
+  }
+  function drawSockets(ctx, v, r, fs) {
+    const W = G.walls(r);
+    for (const so of r.sockets || []) {
+      const w = W[so.wall]; if (!w) continue;
+      const u = { x: (w.b.x - w.a.x) / w.length, y: (w.b.y - w.a.y) / w.length }, n = G.outward(w.a, w.b);
+      const p = { x: w.a.x + u.x * so.right - n.x * 8 / v.scale, y: w.a.y + u.y * so.right - n.y * 8 / v.scale }, s0 = toS(v, p);
+      ctx.beginPath(); ctx.arc(s0.x, s0.y, 6 * fs, 0, 7); ctx.fillStyle = '#7c3aed'; ctx.fill(); ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.5; ctx.stroke();
+      ctx.font = 'bold ' + Math.round(8 * fs) + 'px system-ui'; ctx.fillStyle = '#7c3aed'; ctx.textAlign = 'center'; ctx.textBaseline = 'bottom'; ctx.fillText(so.code || '', s0.x, s0.y - 7 * fs);
+    }
+  }
+  function opDims(ctx, v, r, op, pal, opts) {
+    const w = G.walls(r)[op.wall]; if (!w) return;
+    const u = { x: (w.b.x - w.a.x) / w.length, y: (w.b.y - w.a.y) / w.length }, n = G.outward(w.a, w.b), off = -26 / v.scale;
+    const P = k => toS(v, { x: w.a.x + u.x * k + n.x * off, y: w.a.y + u.y * k + n.y * off });
+    const seg = (k0, k1, txt, col) => { const a = P(k0), b = P(k1); ctx.strokeStyle = col; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke(); for (const q of [a, b]) { ctx.beginPath(); ctx.arc(q.x, q.y, 3, 0, 7); ctx.fillStyle = col; ctx.fill(); } return pill(ctx, txt, (a.x + b.x) / 2, (a.y + b.y) / 2, '#fff', col, 'bold 12px system-ui'); };
+    const codes = opts.opCodes || { right: 'R', left: 'L' };
+    const hb = [];
+    hb.push({ k: 'right', box: seg(0, op.right, codes.right + ' ' + G.fmtNum(op.right, 1), '#0ea5e9') });
+    hb.push({ k: 'width', box: seg(op.right, op.right + op.width, '↔ ' + G.fmtNum(op.width, 1), op.kind === 'door' ? '#ea580c' : '#0284c7') });
+    hb.push({ k: 'left', box: seg(op.right + op.width, w.length, codes.left + ' ' + G.fmtNum(op.left, 1), '#0ea5e9') });
+    if (opts.opHit) opts.opHit.push(...hb);
+    void pal;
   }
 
   function drawOpenings(ctx, v, r, pal) {
@@ -240,6 +290,10 @@
       dimV(ctx, X(xl + op.width) + 14 * fs, Y(op.bottom), Y(op.bottom + op.height), G.fmtNum(op.height, 1), tc, fs);
       if (op.bottom > 0.5) dimV(ctx, vx, Y(0), Y(op.bottom), '↓' + G.fmtNum(op.bottom, 1), tc, fs);
     });
+    for (const so of (room.sockets || []).filter(x => x.wall === wallIdx)) {
+      const x = X(L - so.right), y = Y(so.z); ctx.fillStyle = '#7c3aed'; ctx.fillRect(x - 6 * fs, y - 6 * fs, 12 * fs, 12 * fs);
+      ctx.fillStyle = pal.text; ctx.font = 'bold ' + Math.round(9 * fs) + 'px system-ui'; ctx.textAlign = 'center'; ctx.textBaseline = 'bottom'; ctx.fillText((so.code || '') + ' ↑' + G.fmtNum(so.z, 0), x, y - 8 * fs);
+    }
     if (opts.caption) { ctx.fillStyle = pal.muted; ctx.font = F(10); ctx.textAlign = 'center'; ctx.fillText(opts.caption, w / 2, h - 10 * fs); }
   }
   function dimH(ctx, x0, x1, y, text, col, fs) {

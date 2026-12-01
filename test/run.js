@@ -46,9 +46,13 @@ console.log('all tests passed');
 // lighting
 const Lt = require('../www/lights.js');
 const lr = { corners: G.rectCorners(400, 300), lights: Lt.defaults() };
-lr.lights.spots.on = true; lr.lights.spots.rows = 2; lr.lights.spots.cols = 4;
+lr.lights.spots.on = true; lr.lights.spots.mode = 'grid'; lr.lights.spots.rows = 2; lr.lights.spots.cols = 4;
 let sp = Lt.spots(lr); eq(sp.pts.length, 8, 'grid count'); eq(sp.info.gapU, 100, 'gap u'); eq(sp.info.edgeU, 50, 'edge u'); eq(sp.info.gapV, 150, 'gap v');
 lr.lights.spots.margin = 40; sp = Lt.spots(lr); eq(sp.info.gapU, 320 / 3, 'margin gap'); eq(sp.pts[0].x, 40, 'margin x');
 lr.lights.spots.mode = 'perimeter'; lr.lights.spots.perWall = 2; sp = Lt.spots(lr); eq(sp.pts.length, 8, 'perimeter count');
 lr.lights.strip.on = true; eq(Lt.strip(lr).length, 2 * (370 + 270), 'strip length');
 console.log('lighting tests passed');
+const lr2 = { corners: G.rectCorners(400, 300), lights: Lt.defaults() }; lr2.lights.spots.on = true; lr2.lights.spots.count = 6;
+let s6 = Lt.spots(lr2); eq(s6.pts.length, 6, 'count 6'); eq(s6.info.cols, 3, '3 cols'); eq(s6.info.gapU, 400 / 3, 'even'); assert.strictEqual(s6.pts[5].code, 'S6');
+lr2.lights.spots.corners = true; s6 = Lt.spots(lr2); eq(s6.pts[0].x, 40, 'corner margin'); eq(s6.info.gapU, 160, 'corner gap');
+console.log('spot count tests passed');

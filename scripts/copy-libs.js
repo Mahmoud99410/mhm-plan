@@ -6,6 +6,7 @@ const out = path.join(__dirname, '..', 'www', 'lib');
 const files = {
   'three.module.min.js': 'three/build/three.module.min.js',
   'OrbitControls.js': 'three/examples/jsm/controls/OrbitControls.js',
+  'RoomEnvironment.js': 'three/examples/jsm/environments/RoomEnvironment.js',
   'jspdf.umd.min.js': 'jspdf/dist/jspdf.umd.min.js',
 };
 for (const [dst, src] of Object.entries(files)) {

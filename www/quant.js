@@ -22,6 +22,7 @@
         tape: { on: true, rate: 1.5, roll: 75, price: 0 },
         compound: { on: true, rate: 0.5, bag: 20, price: 0 },
         hangers: { on: false, rate: 1, price: 0 },
+        installPrice: 0, materials: true,
         sel: {},
       },
       paint: {
@@ -32,6 +33,8 @@
       ceramic: { on: false, tileL: 30, tileW: 60, from: 0, to: 240, waste: 10, deduct: true, price: 0, priceUnit: 'm2', sel: {} },
       plaster: { on: false, thick: 2, deduct: true, price: 0, sel: {} },
       lighting: { on: true, spotPrice: 0, stripPrice: 0, profilePrice: 0 },
+      cladding: { on: true, installPrice: 0 },
+      electric: { on: true, prices: {} },
       blocks: { on: false, blockL: 40, blockH: 20, joint: 1, waste: 5, deduct: true, price: 0, sel: {} },
     };
   }
@@ -133,7 +136,8 @@
       const g = calc.gypsum; let ceilA = 0, wallA = 0, studs = 0; const per = [];
       for (const r of rooms) {
         const s = sel(calc, 'gypsum', r); if (!s.on) continue;
-        const c = s.ceiling ? G.area(r.corners) : 0;
+        let c = s.ceiling ? G.area(r.corners) : 0;
+        if (s.ceiling && r.ceiling && r.ceiling.design && r.ceiling.design !== 'none') c += designExtra(r);
         const w = wallsArea(r, s.walls, 0, r.height, g.deduct);
         ceilA += c; wallA += w.area;
         // wall studs: ceil(L/spacing)+1 studs of room height + top/bottom tracks
@@ -146,7 +150,9 @@
       const total = (ceilA + wallA) / M2;
       info.gypsum = { ceiling: ceilA / M2, walls: wallA / M2, total, per };
       const boards = ceil((ceilA + wallA) * g.layers * (1 + g.waste / 100) / (g.boardL * g.boardW));
-      lines.push(line('gypsum', 'gypsumBoards', boards, 'pc', g.price, { note: G.fmtNum(g.boardL) + '×' + G.fmtNum(g.boardW) + ' cm · ' + g.layers + 'x' }));
+      const mp = v => (g.materials === false ? 0 : v);
+      const gStart = lines.length;
+      lines.push(line('gypsum', 'gypsumBoards', boards, 'pc', mp(g.price), { note: G.fmtNum(g.boardL) + '×' + G.fmtNum(g.boardW) + ' cm · ' + g.layers + 'x' }));
       lines.push(line('gypsum', 'gypsumArea', +total.toFixed(2), 'm2', 0));
       const sheetA = total * g.layers;
       if (g.profiles.on) {
@@ -158,6 +164,10 @@
       if (g.tape.on) lines.push(line('gypsum', 'tape', ceil(total * g.tape.rate / g.tape.roll), 'roll', g.tape.price, { note: g.tape.roll + ' m' }));
       if (g.compound.on) lines.push(line('gypsum', 'compound', ceil(total * g.compound.rate / g.compound.bag), 'bag', g.compound.price, { note: g.compound.bag + ' kg' }));
       if (g.hangers.on && ceilA > 0) lines.push(line('gypsum', 'hangers', ceil(ceilA / M2 * g.hangers.rate), 'pc', g.hangers.price));
+      if (g.materials === false) for (let k = gStart; k < lines.length; k++) { lines[k].price = 0; lines[k].cost = 0; }
+      const matCost = lines.slice(gStart).reduce((a, l) => a + l.cost, 0);
+      if (matCost > 0 && boards > 0) lines.push(line('gypsum', 'costPerBoard', +(matCost / boards).toFixed(2), 'money', 0));
+      if (g.installPrice > 0) lines.push(line('gypsum', 'gypsumInstall', +total.toFixed(2), 'm2', g.installPrice));
     }
 
     // ---- paint ----
@@ -218,6 +228,29 @@
       lines.push(line('blocks', 'blocksCount', ceil(a / M2 * perM2 * (1 + b.waste / 100)), 'pc', b.price, { note: G.fmtNum(b.blockL) + '×' + G.fmtNum(b.blockH) + ' cm' }));
     }
 
+    // ---- wall cladding (marble sheets) — per room, panels are not shared between rooms ----
+    if (calc.cladding && calc.cladding.on) {
+      let area = 0, panels = 0, cost = 0; const per = [];
+      for (const r of rooms) {
+        const c = r.cladding; if (!c || !c.on || !c.walls || !c.walls.some(Boolean)) continue;
+        const wa = wallsArea(r, c.walls, c.from || 0, c.to || r.height, c.deduct !== false);
+        const pa = (c.panelL || 244) * (c.panelW || 122), n = ceil(wa.area * (1 + (c.waste == null ? 10 : c.waste) / 100) / pa);
+        area += wa.area; panels += n; cost += n * (c.price || 0);
+        per.push({ room: r.name, area: wa.area / M2, panels: n, walls: wa.parts.map(p => p.code), size: G.fmtNum(c.panelL || 244) + '×' + G.fmtNum(c.panelW || 122) });
+      }
+      if (per.length) {
+        info.cladding = { per };
+        lines.push(line('cladding', 'claddingArea', +(area / M2).toFixed(2), 'm2', 0));
+        lines.push(Object.assign(line('cladding', 'claddingPanels', panels, 'pc', 0), { cost, note: per.map(p => p.size).filter((v, i, a) => a.indexOf(v) === i).join(', ') }));
+        if (calc.cladding.installPrice > 0) lines.push(line('cladding', 'claddingInstall', +(area / M2).toFixed(2), 'm2', calc.cladding.installPrice));
+      }
+    }
+    // ---- electrical points ----
+    if (calc.electric && calc.electric.on) {
+      const cnt = {};
+      for (const r of rooms) for (const so of r.sockets || []) cnt[so.kind || 'socket'] = (cnt[so.kind || 'socket'] || 0) + 1;
+      for (const k of Object.keys(cnt)) lines.push(line('electric', 'el_' + k, cnt[k], 'pc', (calc.electric.prices || {})[k] || 0));
+    }
     // ---- lighting (from each room's own lighting design) ----
     if (calc.lighting && calc.lighting.on) {
       const li = calc.lighting; let n = 0, strip = 0, prof = 0; const per = [];
@@ -233,6 +266,20 @@
 
     const total = lines.reduce((s, l) => s + l.cost, 0);
     return { lines, info, total };
+  }
+
+  // extra gypsum area of a ceiling design: the vertical faces of its drops (cm²)
+  function designExtra(r) {
+    const c = r.ceiling || {}, d = c.drop || 20, w = c.width || 60;
+    const per = k => G.perimeter(G.offsetPoly(r.corners, -k));
+    switch (c.design) {
+      case 'frame': return per(w) * d;
+      case 'double': return per(w) * d + per(w * 1.5) * d / 2;
+      case 'rect': return per(w) * d + per(w + 12) * d * 0.4;
+      case 'island': return per(w) * 6;
+      case 'circle': { const f = (root.Lights || Lt).frame(r); const R = Math.max(30, Math.min(f.W, f.H) / 2 - w); return 2 * Math.PI * R * d; }
+    }
+    return 0;
   }
 
   // Room summary: net/gross floor area, perimeter, wall areas
@@ -252,6 +299,6 @@
     };
   }
 
-  const api = { defaults, defaultSel, sel, compute, roomSummary, openingsArea, wallsArea };
+  const api = { defaults, defaultSel, sel, compute, roomSummary, openingsArea, wallsArea, designExtra };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.Quant = api;
 })(typeof window !== 'undefined' ? window : globalThis);

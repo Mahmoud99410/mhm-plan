@@ -107,10 +107,11 @@
   }
   const loadImg = url => new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = url; });
 
-  let CUR = {};
+  let CUR = {}, T = k => k;
+  const lcName = c => (c && c[0] === '#') ? c : T(c + 'Light');
   async function build(P, ctx) {
     const { S, t, orderedOpenings, codesFor } = ctx;
-    CUR = S;
+    CUR = S; T = t;
     const rtl = S.lang === 'ar', unit = S.unit, o = P.pdf;
     const rooms = P.rooms.filter(r => o.rooms[r.id] !== false);
     const doc = new Doc(rtl, P.name);
@@ -145,9 +146,9 @@
         if (r.wallColor) bits.push(t('colors') + ': ' + r.wallColor + (r.paintCode ? ' — ' + r.paintCode : ''));
         const tl = r.floorTile && (S.library.tiles || []).find(x => x.id === r.floorTile); if (tl) bits.push(t('floorTile') + ': ' + tl.name + ' ' + G.fmtNum(tl.L) + '×' + G.fmtNum(tl.W));
         const sp = root.Lights ? root.Lights.spots(r) : { pts: [] }, st = root.Lights ? root.Lights.strip(r) : null;
-        if (sp.info && sp.info.mode === 'grid') bits.push(t('spots') + ': ' + sp.info.count + ' (' + sp.info.rows + '×' + sp.info.cols + ') · ' + t('gapBetween') + ' ' + G.fmtNum(sp.info.gapU, 1) + ' × ' + G.fmtNum(sp.info.gapV, 1) + ' cm · ' + t('fromWall') + ' ' + G.fmtNum(sp.info.edgeU, 1) + ' / ' + G.fmtNum(sp.info.edgeV, 1) + ' cm · ' + t(r.lights.spots.color + 'Light'));
+        if (sp.info && sp.info.mode === 'grid') bits.push(t('spots') + ': ' + sp.info.count + ' (' + sp.info.rows + '×' + sp.info.cols + ') · ' + t('gapBetween') + ' ' + G.fmtNum(sp.info.gapU, 1) + ' × ' + G.fmtNum(sp.info.gapV, 1) + ' cm · ' + t('fromWall') + ' ' + G.fmtNum(sp.info.edgeU, 1) + ' / ' + G.fmtNum(sp.info.edgeV, 1) + ' cm · ' + lcName(r.lights.spots.color));
         if (sp.info && sp.info.mode === 'perimeter') bits.push(t('spots') + ': ' + sp.info.count + ' · ' + t('fromWall') + ' ' + G.fmtNum(sp.info.offset) + ' cm · ' + sp.info.walls.map((w, i) => G.walls(r)[i].code + ' ' + t('gapBetween') + ' ' + G.fmtNum(w.gap, 1)).join(' • '));
-        if (st) bits.push(t('hiddenLight') + ': LED ' + G.fmtNum(st.length / 100) + ' m · ' + t('profileLen') + ' ' + G.fmtNum(st.profileLength / 100) + ' m · ' + t(r.lights.strip.color + 'Light'));
+        if (st) bits.push(t('hiddenLight') + ': LED ' + G.fmtNum(st.length / 100) + ' m · ' + t('profileLen') + ' ' + G.fmtNum(st.profileLength / 100) + ' m · ' + lcName(r.lights.strip.color));
         bits.forEach(b => doc.text('• ' + b, { size: 19, color: '#334155' }));
         if ((r.furniture || []).length) doc.table([{ label: t('furniture'), w: 3 }, { label: t('size') + ' cm', w: 3, num: 1 }, { label: t('color'), w: 2, num: 1 }], r.furniture.map(f => [f.name, G.fmtNum(f.w) + '×' + G.fmtNum(f.d) + '×' + G.fmtNum(f.h), f.color]), { size: 17 });
       }
@@ -187,10 +188,10 @@
       const cols = [{ label: t('item'), w: 4 }, { label: t('qty'), w: 1.4, num: 1 }, { label: t('unit'), w: 1.4, num: 1 }];
       if (withCost) cols.push({ label: t('unitPrice'), w: 1.6, num: 1 }, { label: t('cost') + ' (' + S.currency + ')', w: 1.8, num: 1 });
       const rows = [];
-      for (const sec of ['tiles', 'gypsum', 'paint', 'ceramic', 'lighting', 'plaster', 'blocks']) {
+      for (const sec of ['tiles', 'gypsum', 'cladding', 'paint', 'ceramic', 'lighting', 'electric', 'plaster', 'blocks']) {
         const ls = res.lines.filter(l => l.section === sec); if (!ls.length) continue;
         rows.push({ sec: t(sec) });
-        ls.forEach(l => { const row = [t(l.key) + (l.note ? ' (' + l.note + ')' : ''), G.fmtNum(l.qty, 2), t('u_' + l.unit)]; if (withCost) row.push(l.price ? G.fmtNum(l.price, 2) : '', l.cost ? G.fmtNum(l.cost, 2) : ''); rows.push(row); });
+        ls.forEach(l => { const row = [t(l.key) + (l.note ? ' (' + l.note + ')' : ''), G.fmtNum(l.qty, 2), l.unit === 'money' ? S.currency : t('u_' + l.unit)]; if (withCost) row.push(l.price ? G.fmtNum(l.price, 2) : '', l.cost ? G.fmtNum(l.cost, 2) : ''); rows.push(row); });
       }
       doc.table(cols, rows, { foot: withCost && res.total ? [t('total'), '', '', '', G.fmtNum(res.total, 2) + ' ' + S.currency] : null });
       // which rooms/surfaces were included per material

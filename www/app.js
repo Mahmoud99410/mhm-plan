@@ -22,7 +22,7 @@
   };
   const S = Object.assign({ lang: 'ar', theme: 'system', inputMode: 'auto', unit: 'cm', grid: 5, defH: 300, defT: 15, currency: 'JOD',
     colColor: '#f59e0b', colMode: 'uniform', colSize: 40, winW: 120, winH: 130, winSill: 100, doorW: 90, doorH: 210, types: [], calcDefaults: null }, LS.get('settings', {}));
-  S.library = Object.assign({ tiles: [], ceramics: [], boards: [], furniture: [] }, S.library || {});
+  S.library = Object.assign({ tiles: [], ceramics: [], boards: [], cladding: [], furniture: [] }, S.library || {});
   const darkMQ = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
   const themeEff = () => S.theme === 'system' ? (darkMQ && !darkMQ.matches ? 'light' : 'dark') : S.theme;
   const BUILTIN_TYPES = ['room', 'bedroom', 'master', 'kids', 'living', 'guest', 'hall', 'dining', 'kitchen', 'bath', 'office', 'corridor', 'storage', 'laundry', 'balcony', 'garage', 'stairs', 'other'];
@@ -182,9 +182,10 @@
     const c = cv(); if (!c || tab !== 'plan') return;
     const ctx = c.getContext('2d'); ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     D.drawGrid(ctx, view, cw, ch, pal(), S.grid);
-    hits = []; drawHits = []; labelHits = [];
+    hits = []; drawHits = []; labelHits = []; opHits = [];
+    let opCodes = null; if (selOp) { const rr = room(selOp.roomId), op = rr && rr.openings.find(o => o.id === selOp.id); if (op) opCodes = codesFor(rr, op); else selOp = null; }
     D.drawRooms(ctx, view, P.rooms, { pal: pal(), selectedId: sel, dims: dimsOn, unit: S.unit, hit: hits, handles: mode === 'select',
-      colColor: S.colColor, colMode: S.colMode, colSize: S.colSize, labelHit: labelHits, imgCache, selFurn, lights: lightsOn });
+      colColor: S.colColor, colMode: S.colMode, colSize: S.colSize, labelHit: labelHits, imgCache, selFurn, lights: lightsOn || ceilView, ceilingView: ceilView, selOp, opCodes, opHit: opHits });
     if (mode !== 'draw') return;
     const p = pal();
     if (drawPts.length) {
@@ -203,7 +204,7 @@
       });
     } else if (preview) { const s = D.toS(view, preview); ctx.fillStyle = S.colColor; ctx.fillRect(s.x - 10, s.y - 10, 20, 20); }
   }
-  let drawHits = [], labelHits = [], selFurn = null, lightsOn = true;
+  let drawHits = [], labelHits = [], selFurn = null, lightsOn = true, ceilView = false, selOp = null, opHits = [];
   function segLabel(ctx, a, b, live) {
     const L = G.dist(a, b); if (L < 1) return null;
     const s = D.toS(view, { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
@@ -229,11 +230,22 @@
       <button class="tb" data-a="fit">⤢</button>
       <button class="tb ${snapOn ? 'on' : ''}" data-a="snap">🧲</button>
       <button class="tb ${dimsOn ? 'on' : ''}" data-a="dims">📏</button>
-      <button class="tb ${lightsOn ? 'on' : ''}" data-a="lightsL">💡</button>`;
+      <button class="tb ${lightsOn ? 'on' : ''}" data-a="lightsL">💡</button>
+      <button class="tb ${ceilView ? 'on' : ''}" data-a="ceilView">⬜ ${t('ceilingViewShort')}</button>`;
     $('#planHint').textContent = mode === 'draw' ? t('drawHint2') : t('selectHint2');
     const r = sel && room(sel);
+    const so = selOp && room(selOp.roomId), sop = so && so.openings.find(o => o.id === selOp.id);
+    if (sop && mode === 'select') {
+      const c = codesFor(so, sop), st = S.grid || 5;
+      $('#selPanel').innerHTML = `<div class="selbar opbar"><b>${c.name}</b><span>${G.fmtNum(sop.width)}×${G.fmtNum(sop.height)} · ↑${G.fmtNum(sop.top)} ↓${G.fmtNum(sop.bottom)}</span><span class="grow"></span><button class="tb" data-a="opClose">✕</button>
+        <div class="oprow"><button class="tb" data-a="opNudge" data-d="-${st}">◀ ${c.right} −${st}</button><button class="tb opv" data-a="opSet" data-k="right">${c.right} = <b>${G.fmtNum(sop.right, 1)}</b></button>
+        <button class="tb opv" data-a="opSet" data-k="width">↔ <b>${G.fmtNum(sop.width, 1)}</b></button><button class="tb opv" data-a="opSet" data-k="left">${c.left} = <b>${G.fmtNum(sop.left, 1)}</b></button>
+        <button class="tb" data-a="opNudge" data-d="${st}">${c.right} +${st} ▶</button></div>
+        <div class="oprow"><button class="tb" data-a="opSet" data-k="bottom">↓ ${t('fromFloorShort')} ${G.fmtNum(sop.bottom, 1)}</button><button class="tb" data-a="opSet" data-k="height">↕ ${G.fmtNum(sop.height, 1)}</button><button class="tb" data-a="opFull">✎ ${t('allDetails')}</button><button class="tb danger" data-a="opDel">🗑</button></div></div>`;
+      requestAnimationFrame(() => { resizePlan(); drawPlan(); }); return;
+    }
     $('#selPanel').innerHTML = r && mode === 'select' ? `<div class="selbar"><b>${esc(r.name)}</b><span>${typeLabel(r.type)} · ${G.fmtNum(G.area(r.corners) / 10000)} m² · ↕ ${fmtL(r.height)}</span>
-      <span class="grow"></span><button class="tb" data-a="roomDetails">☰ ${t('details')}</button><button class="tb" data-a="room3d">🧊 3D</button><button class="tb danger" data-a="delRoom">🗑</button></div>` : '';
+      <span class="grow"></span><button class="tb pri" data-a="addFurnPlan">🛋 ${t('addFurnShort')}</button><button class="tb" data-a="addSockPlan">🔌</button><button class="tb" data-a="roomDetails">☰ ${t('details')}</button><button class="tb" data-a="room3d">🧊 3D</button><button class="tb danger" data-a="delRoom">🗑</button></div>` : '';
     requestAnimationFrame(() => { resizePlan(); drawPlan(); });
   }
 
@@ -301,6 +313,8 @@
       const k = r.corners.findIndex(c => { const cs = D.toS(view, c); return Math.hypot(cs.x - s.x, cs.y - s.y) < 20; });
       if (k >= 0) { gesture = { type: 'corner', k, s, before: snap(), moved: false }; return; }
     }
+    const oh = opHits.find(b => inBox(s, b.box));
+    if (oh) { gesture = { type: 'opDim', k: oh.k, s }; return; }
     const h = hits.find(b => inBox(s, b.box));
     if (h) { gesture = { type: 'dimTap', h, s }; return; }
     const lh = labelHits.find(q => Math.hypot(q.x - s.x, q.y - s.y) < 14);
@@ -375,7 +389,7 @@
       if (!g.moved) { if (g.k === 0 && drawPts.length >= 3) { finishDraw(); return; } segSheet(g.k); }
       else renderPlanUI();
     } else if (g.type === 'segTap') segSheet(g.seg);
-    else if (g.type === 'pan' && !g.moved) { if (sel && mode === 'select') { sel = null; renderPlanUI(); } }
+    else if (g.type === 'pan' && !g.moved) { if ((sel || selOp) && mode === 'select') { sel = null; selOp = null; renderPlanUI(); } }
     else if (g.type === 'room') { if (g.moved) { pushBefore(g.before); saveProject(); } renderPlanUI(); }
     else if (g.type === 'corner') {
       if (g.moved) { const r = room(sel); if (G.signedArea(r.corners) < 0) { r.corners = JSON.parse(g.before).rooms.find(x => x.id === sel).corners; toast(t('invalid')); } else { pushBefore(g.before); saveProject(); } }
@@ -385,14 +399,33 @@
       ask(t('wall') + ' ' + w.code, t('editLen'), w.length, v => commit(() => { r.corners = G.setWallLength(r.corners, g.h.wall, v); }), true);
       renderPlanUI();
     } else if (g.type === 'op') {
-      if (g.moved) { pushBefore(g.before); saveProject(); renderPlanUI(); toast(t('moveOp')); }
-      else openingForm(g.r, g.op.wall, g.op.kind, g.op);
+      selOp = { roomId: g.r.id, id: g.op.id }; selFurn = null;
+      if (g.moved) { pushBefore(g.before); saveProject(); toast(t('moveOp')); }
+      renderPlanUI();
+    } else if (g.type === 'opDim') { opSetValue(g.k);
     } else if (g.type === 'furn') {
       if (g.moved) { pushBefore(g.before); saveProject(); renderPlanUI(); } else furnSheet(g.r, g.f);
     } else if (g.type === 'labelTap') {
       const r = room(g.lh.roomId); sel = r.id;
       ask(t('cornerLabel'), t('cornerLabel'), r.labels[g.lh.i], v => { if (!v) return; commit(() => { r.labels[g.lh.i] = v.slice(0, 6); }); });
     } else if (g.type === 'wallTap') { sel = g.hw.r.id; renderPlanUI(); wallSheet(g.hw.r, g.hw.wall, g.hw.along); }
+  }
+  // edit one distance of the selected opening; the opposite distance follows so the wall still adds up
+  function opSetValue(k) {
+    const r = room(selOp.roomId), op = r.openings.find(o => o.id === selOp.id), L = G.walls(r)[op.wall].length, c = codesFor(r, op);
+    const label = { right: c.right, left: c.left, width: t('opWidth'), height: t('opHeight'), bottom: t('fromFloor') }[k];
+    ask(c.name + ' — ' + label, label, op[k], v => {
+      if (k === 'right' && v + op.width > L) return toast(t('negative')); if (k === 'left' && v + op.width > L) return toast(t('negative'));
+      if (k === 'width' && op.right + v > L) return toast(t('negative')); if ((k === 'height' && op.bottom + v > r.height) || (k === 'bottom' && v + op.height > r.height)) return toast(t('negative'));
+      commit(() => {
+        if (k === 'right') { op.right = v; op.left = G.r2(L - v - op.width); }
+        if (k === 'left') { op.left = v; op.right = G.r2(L - v - op.width); }
+        if (k === 'width') { op.width = v; op.left = G.r2(L - op.right - v); }
+        if (k === 'height') { op.height = v; op.top = G.r2(r.height - op.bottom - v); }
+        if (k === 'bottom') { op.bottom = v; op.top = G.r2(r.height - v - op.height); }
+        op.auto = {};
+      });
+    }, true);
   }
   function pushBefore(before) { undoStack.push(before); redoStack = []; }
   function onWheel(e) {
@@ -405,10 +438,11 @@
     const w = G.walls(r)[i];
     sheet(r.name + ' — ' + t('wall') + ' ' + w.code, `<p><b>${fmtL(w.length)}</b> × ${fmtL(r.height)}</p>
       <div class="row"><button class="btn pri" data-x="window">${t('addWindow')}</button><button class="btn pri" data-x="door">${t('addDoor')}</button>
-      <button class="btn" data-x="len">✎ ${t('editLen')}</button><button class="btn" data-x="elev">▭ ${t('elevation')}</button></div>`, (b, close) => {
+      <button class="btn" data-x="sock">🔌 ${t('addSocket')}</button><button class="btn" data-x="len">✎ ${t('editLen')}</button><button class="btn" data-x="elev">▭ ${t('elevation')}</button></div>`, (b, close) => {
       $$('[data-x]', b).forEach(btn => btn.onclick = () => {
         close(); const x = btn.dataset.x;
         if (x === 'elev') elevationSheet(r, i);
+        else if (x === 'sock') socketSheet(r, null, i, along);
         else if (x === 'len') ask(t('wall') + ' ' + w.code, t('editLen'), w.length, v => commit(() => { r.corners = G.setWallLength(r.corners, i, v); }), true);
         else openingForm(r, i, x, null, along);
       });
@@ -580,15 +614,28 @@
     ['#d6d3d1', 'Light grey'], ['#a8a29e', 'Warm grey'], ['#78716c', 'Stone'], ['#cbd5e1', 'Cloud blue'], ['#93c5fd', 'Sky'], ['#1e3a8a', 'Navy'],
     ['#bbf7d0', 'Mint'], ['#86efac', 'Pistachio'], ['#3f6212', 'Olive'], ['#fecaca', 'Blush'], ['#f9a8d4', 'Pink'], ['#fde68a', 'Butter'], ['#fdba74', 'Peach'], ['#7c2d12', 'Brick']];
   const FURN_PRESETS = [
-    ['bedDouble', 160, 200, 50, '#c4a484'], ['bedSingle', 90, 190, 50, '#c4a484'], ['wardrobe', 200, 60, 240, '#8b5e3c'], ['nightstand', 50, 40, 55, '#8b5e3c'],
-    ['sofa', 220, 90, 85, '#64748b'], ['armchair', 90, 85, 85, '#64748b'], ['tvUnit', 180, 45, 50, '#334155'], ['diningTable', 160, 90, 75, '#a16207'],
-    ['chair', 45, 50, 90, '#a16207'], ['desk', 120, 60, 75, '#78716c'], ['kitchenBase', 60, 60, 90, '#e7e5e4'], ['fridge', 70, 70, 180, '#d4d4d8'],
-    ['bathtub', 170, 75, 55, '#f8fafc'], ['toilet', 40, 70, 80, '#f8fafc'], ['washbasin', 60, 50, 85, '#f8fafc'], ['shower', 90, 90, 210, '#bae6fd']];
+    // [type, w, d, h, color, z, cat]
+    ['bedDouble', 160, 200, 50, '#c4a484', 0, 'bed'], ['bedSingle', 90, 190, 50, '#c4a484', 0, 'bed'], ['wardrobe', 200, 60, 240, '#8b5e3c', 0, 'bed'], ['nightstand', 50, 40, 55, '#8b5e3c', 0, 'bed'],
+    ['sofa', 220, 90, 85, '#64748b', 0, 'living'], ['armchair', 90, 85, 85, '#64748b', 0, 'living'], ['coffeeTable', 110, 60, 45, '#78350f', 0, 'living'], ['tv', 140, 8, 80, '#0b0f17', 110, 'living'],
+    ['tvWall', 300, 30, 260, '#f5f5f4', 0, 'living'], ['tvUnit', 180, 45, 50, '#334155', 0, 'living'], ['bookshelf', 100, 35, 200, '#a16207', 0, 'living'], ['plant', 50, 50, 120, '#15803d', 0, 'living'],
+    ['rug', 200, 140, 1, '#9f1239', 0, 'living'], ['curtain', 200, 10, 260, '#e7e5e4', 0, 'living'],
+    ['computerDesk', 140, 70, 75, '#57534e', 0, 'office'], ['desk', 120, 60, 75, '#78716c', 0, 'office'], ['officeChair', 60, 60, 110, '#1f2937', 0, 'office'], ['laptop', 35, 25, 2, '#9ca3af', 75, 'office'], ['monitor', 60, 20, 50, '#0b0f17', 75, 'office'],
+    ['diningTable', 160, 90, 75, '#a16207', 0, 'dining'], ['chair', 45, 50, 90, '#a16207', 0, 'dining'],
+    ['kitchenBase', 60, 60, 90, '#e7e5e4', 0, 'kitchen'], ['wallCabinet', 60, 35, 70, '#e7e5e4', 150, 'kitchen'], ['fridge', 70, 70, 180, '#d4d4d8', 0, 'kitchen'],
+    ['bathtub', 170, 75, 55, '#f8fafc', 0, 'bath'], ['toilet', 40, 70, 80, '#f8fafc', 0, 'bath'], ['washbasin', 60, 50, 85, '#f8fafc', 0, 'bath'], ['shower', 90, 90, 210, '#bae6fd', 0, 'bath'],
+    ['stairs', 100, 300, 300, '#a8a29e', 0, 'other']];
+  const LIGHT_COLORS = [['warm', '#ffc982'], ['neutral', '#fff0d8'], ['cool', '#e4eeff'], ['#ff3b30', '#ff3b30'], ['#ff9500', '#ff9500'], ['#ffd60a', '#ffd60a'], ['#34c759', '#34c759'], ['#00c7be', '#00c7be'], ['#0a84ff', '#0a84ff'], ['#5e5ce6', '#5e5ce6'], ['#bf5af2', '#bf5af2'], ['#ff2d55', '#ff2d55']];
+  const CEIL_DESIGNS = ['none', 'frame', 'double', 'rect', 'island', 'circle', 'grooves'];
+  const SOCKETS = ['socket', 'socket2', 'switch', 'switch2', 'tvPoint', 'netPoint', 'acPoint', 'usb'];
   function ensureRoom(r) {
-    r.openings = r.openings || []; r.furniture = r.furniture || [];
+    r.openings = r.openings || []; r.furniture = r.furniture || []; r.sockets = r.sockets || [];
     if (!r.lights) r.lights = window.Lights.defaults(); else r.lights = deepMerge(window.Lights.defaults(), r.lights);
     if (!r.wallColor) r.wallColor = '#f5f0e6';
     if (r.paintCode == null) r.paintCode = '';
+    r.floor = Object.assign({ pattern: 'plain', L: 60, W: 60, color: '#d8cfc4', photo: '' }, r.floor || {});
+    r.ceiling = Object.assign({ design: 'none', width: 60, drop: 20 }, r.ceiling || {});
+    r.cladding = Object.assign({ on: false, walls: [], pattern: 'carrara', panelL: 244, panelW: 122, from: 0, to: 0, waste: 10, price: 0, deduct: true, libId: '' }, r.cladding || {});
+    if (r.cladding.walls.length !== r.corners.length) r.cladding.walls = r.corners.map((_, i) => !!r.cladding.walls[i]);
     return r;
   }
   const imgMemo = new Map();
@@ -619,118 +666,261 @@
   document.addEventListener('toggle', e => { const d = e.target; if (d.dataset && d.dataset.sec) secState[d.dataset.sec] = d.open; }, true);
   function roomExtras(r) {
     ensureRoom(r);
-    const L = r.lights, sp = window.Lights.spots(r), st = window.Lights.strip(r);
+    const L = r.lights, sp = window.Lights.spots(r), st = window.Lights.strip(r), W = G.walls(r);
     const sel = (path, opts, cur) => `<select data-rp="${path}">${opts.map(([v, l]) => `<option value="${v}" ${String(cur) === String(v) ? 'selected' : ''}>${l}</option>`).join('')}</select>`;
     const chk = (path, cur, label) => `<label class="sw"><input type="checkbox" data-rp="${path}" data-type="bool" ${cur ? 'checked' : ''}><span>${label}</span></label>`;
     const num = (label, path, cur) => `<label class="fld"><span>${label}</span><input type="number" inputmode="decimal" step="any" data-rp="${path}" data-type="num" value="${esc(cur)}"></label>`;
     const len = (label, path, cur) => `<label class="fld"><span>${label}</span><input class="len" inputmode="decimal" data-rp="${path}" data-type="len" value="${esc(showVal(cur))}"><small class="hint"></small></label>`;
-    const kel = [['warm', t('warmLight')], ['neutral', t('neutralLight')], ['cool', t('coolLight')]];
+    const colorRow = which => `<div class="pal">${LIGHT_COLORS.map(([v, c]) => `<button class="swatch ${L[which].color === v ? 'on' : ''}" data-lc="${which}|${v}" style="background:${c}" title="${v.startsWith('#') ? v : t(v + 'Light')}"></button>`).join('')}<input type="color" data-rp="lights.${which}.color" data-type="str" value="${esc(L[which].color && L[which].color[0] === '#' ? L[which].color : '#ffc982')}"></div>
+      <small class="muted">${L[which].color && L[which].color[0] === '#' ? L[which].color : t(L[which].color + 'Light')}</small>`;
+    const patGrid = (attr, cur, filter) => `<div class="patgrid">${window.Tex.list().filter(filter || (() => true)).map(p => `<button class="pat ${p.id === cur ? 'on' : ''}" ${attr}="${p.id}"><img src="${window.Tex.preview(p.id)}"><small>${esc(I18n.lang === 'ar' ? p.ar : p.en)}</small></button>`).join('')}</div>`;
     let spInfo = '';
-    if (sp.info && sp.info.mode === 'grid') spInfo = `${t('spotsResult')}: <b>${sp.info.count}</b> · ${t('gapBetween')}: <b>${G.fmtNum(sp.info.gapU, 1)}</b> × <b>${G.fmtNum(sp.info.gapV, 1)}</b> cm · ${t('fromWall')}: <b>${G.fmtNum(sp.info.edgeU, 1)}</b> / <b>${G.fmtNum(sp.info.edgeV, 1)}</b> cm`;
-    if (sp.info && sp.info.mode === 'perimeter') spInfo = `${t('spotsResult')}: <b>${sp.info.count}</b> · ${t('fromWall')}: <b>${G.fmtNum(sp.info.offset)}</b> cm<br>` + sp.info.walls.map((w, i) => `${G.walls(r)[i].code}: ${t('gapBetween')} <b>${G.fmtNum(w.gap, 1)}</b> · ${t('fromCorner')} <b>${G.fmtNum(w.edge, 1)}</b>`).join(' • ');
+    if (sp.info && sp.info.mode === 'grid') spInfo = `${t('spotsResult')}: <b>${sp.info.count}</b> (${sp.info.rows} × ${sp.info.cols}) · ${t('gapBetween')}: <b>${G.fmtNum(sp.info.gapU, 1)}</b> × <b>${G.fmtNum(sp.info.gapV, 1)}</b> cm · ${t('fromWall')}: <b>${G.fmtNum(sp.info.edgeU, 1)}</b> / <b>${G.fmtNum(sp.info.edgeV, 1)}</b> cm`;
+    if (sp.info && sp.info.mode === 'perimeter') spInfo = `${t('spotsResult')}: <b>${sp.info.count}</b> · ${t('fromWall')}: <b>${G.fmtNum(sp.info.offset)}</b> cm<br>` + sp.info.walls.map((w, i) => `${W[i].code}: ${t('gapBetween')} <b>${G.fmtNum(w.gap, 1)}</b> · ${t('fromCorner')} <b>${G.fmtNum(w.edge, 1)}</b>`).join(' • ');
+    const wU = W[0].code, wV = W[W.length - 1].code; // frame axes run along the first wall (u) and the last wall (v)
+    const spotTable = sp.pts.length && sp.info.mode === 'grid' ? `<table class="wt small"><thead><tr><th>${t('code')}</th><th>${t('fromWallX')} ${wV}</th><th>${t('fromWallX')} ${wU}</th></tr></thead><tbody>${sp.pts.map(p => `<tr><td><b class="code spotc">${p.code}</b></td><td>${G.fmtNum(p.du, 1)}</td><td>${G.fmtNum(p.dv, 1)}</td></tr>`).join('')}</tbody></table>` : '';
+    const cl = r.cladding;
+    let clInfo = '';
+    if (cl.on && cl.walls.some(Boolean)) {
+      const pa = cl.panelL * cl.panelW;
+      const rows = W.map((w, i) => { if (!cl.walls[i]) return ''; const a = Q.wallsArea(r, W.map((_, k) => k === i), cl.from || 0, cl.to || r.height, cl.deduct !== false).area; return `<tr><td><b class="code">${w.code}</b></td><td>${G.fmtNum(a / 10000)} m²</td><td><b>${Math.ceil(a * (1 + cl.waste / 100) / pa - 1e-9)}</b></td></tr>`; }).join('');
+      const tot = Q.wallsArea(r, cl.walls, cl.from || 0, cl.to || r.height, cl.deduct !== false).area, n = Math.ceil(tot * (1 + cl.waste / 100) / pa - 1e-9);
+      clInfo = `<table class="wt small"><thead><tr><th>${t('wall')}</th><th>${t('area')}</th><th>${t('panels')}</th></tr></thead><tbody>${rows}</tbody><tfoot><tr><td>${t('total')}</td><td>${G.fmtNum(tot / 10000)} m²</td><td><b>${n}</b>${cl.price ? ' · ' + money(n * cl.price) : ''}</td></tr></tfoot></table>`;
+    }
     return `
-    <details class="box" data-sec="labels" ${secOpen("labels", true)}><summary><b>🔤 ${t('cornerLabels')}</b></summary>
+    <details class="box" data-sec="labels" ${secOpen('labels', true)}><summary><b>🔤 ${t('cornerLabels')}</b></summary>
       <p class="muted small">${t('cornerLabelsHint')}</p>
       <div class="lblgrid">${r.labels.map((l, i) => `<label><input data-lbl="${i}" value="${esc(l)}" maxlength="6"></label>`).join('')}</div>
       <div class="row"><button class="tb" data-a="relabel">${t('relabelSeq')}</button></div>
     </details>
-    <details class="box" data-sec="colors" ${secOpen("colors")}><summary><b>🎨 ${t('colors')}</b> <span class="swatch-mini" style="background:${esc(r.wallColor)}"></span> <code>${esc(r.wallColor)}</code> ${esc(r.paintCode || '')}</summary>
+    <details class="box" data-sec="floor" ${secOpen('floor', false)}><summary><b>🟫 ${t('floorTiles')}</b> <img class="fthumb" src="${r.floor.photo || window.Tex.preview(r.floor.pattern, r.floor.color)}"> ${G.fmtNum(r.floor.L)}×${G.fmtNum(r.floor.W)}</summary>
+      ${patGrid('data-fpat', r.floor.photo ? '' : r.floor.pattern)}
+      <div class="g2">${len(t('tileL'), 'floor.L', r.floor.L)}${len(t('tileW'), 'floor.W', r.floor.W)}
+        <label class="fld"><span>${t('color')} (${t('plainOnly')})</span><input type="color" data-rp="floor.color" data-type="str" value="${esc(r.floor.color)}"></label></div>
+      <div class="row"><button class="tb" data-a="floorPhoto">📷 ${t('tileFromPhoto')}</button>${r.floor.photo ? `<button class="tb" data-a="floorPhotoDel">✕ ${t('removePhoto')}</button>` : ''}<button class="tb" data-a="floorAll">⧉ ${t('applyAllRooms')}</button><button class="tb" data-a="floorToQty">∑ ${t('useInQty')}</button></div>
+    </details>
+    <details class="box" data-sec="colors" ${secOpen('colors')}><summary><b>🎨 ${t('colors')}</b> <span class="swatch-mini" style="background:${esc(r.wallColor)}"></span> <code>${esc(r.wallColor)}</code> ${esc(r.paintCode || '')}</summary>
       <div class="pal">${PAINTS.map(([c, n]) => `<button class="swatch ${c === r.wallColor ? 'on' : ''}" title="${n} ${c}" data-paint="${c}" style="background:${c}"></button>`).join('')}<input type="color" data-rp="wallColor" data-type="str" value="${esc(r.wallColor)}"></div>
       <div class="g2"><label class="fld"><span>${t('colorCode')}</span><input data-rp="wallColor" data-type="hex" value="${esc(r.wallColor)}"></label>
       <label class="fld"><span>${t('paintCode')}</span><input data-rp="paintCode" data-type="str" value="${esc(r.paintCode)}" placeholder="Jotun 1001 / National 7236"></label>
-      <label class="fld"><span>${t('ceilColor')}</span><input type="color" data-rp="ceilColor" data-type="str" value="${esc(r.ceilColor || '#ffffff')}"></label>
-      <label class="fld"><span>${t('floorTile')}</span><select data-rp="floorTile">${['<option value="">—</option>'].concat((S.library.tiles || []).map(x => `<option value="${x.id}" ${x.id === r.floorTile ? 'selected' : ''}>${esc(x.name)} ${G.fmtNum(x.L)}×${G.fmtNum(x.W)}</option>`)).join('')}</select></label></div>
-      <div class="row"><button class="tb" data-a="openLib" data-lib="tiles">📚 ${t('library')}</button></div>
+      <label class="fld"><span>${t('ceilColor')}</span><input type="color" data-rp="ceilColor" data-type="str" value="${esc(r.ceilColor || '#ffffff')}"></label></div>
+    </details>
+    <details class="box" data-sec="clad" ${secOpen('clad', cl.on)}><summary><b>🪨 ${t('cladding')}</b> ${cl.on ? '· ' + cl.walls.map((v, i) => v ? W[i].code : '').filter(Boolean).join(' ') : ''}</summary>
+      ${chk('cladding.on', cl.on, '<b>' + t('claddingOn') + '</b>')}
+      ${cl.on ? `<p class="muted small">${t('claddingWalls')}</p><div class="chips">${W.map((w, i) => `<button class="chip ${cl.walls[i] ? 'on' : ''}" data-clw="${i}">${w.code}</button>`).join('')}<button class="chip" data-clw="all">${t('all')}</button></div>
+        ${patGrid('data-clpat', cl.libId ? '' : cl.pattern, p => !p.wood)}
+        ${(S.library.cladding || []).length ? `<div class="chips">${S.library.cladding.map(x => `<button class="chip ${cl.libId === x.id ? 'on' : ''}" data-cllib="${x.id}">${x.photo ? `<img class="fthumb" src="${x.photo}">` : ''}${esc(x.name)}</button>`).join('')}</div>` : ''}
+        <div class="row"><button class="tb" data-a="cladPhoto">📷 ${t('claddingFromPhoto')}</button></div>
+        <div class="g2">${len(t('panelH'), 'cladding.panelL', cl.panelL)}${len(t('panelW'), 'cladding.panelW', cl.panelW)}${len(t('fromH'), 'cladding.from', cl.from)}${len(t('toH') + ' (0 = ' + t('ceiling') + ')', 'cladding.to', cl.to)}
+          ${num(t('waste'), 'cladding.waste', cl.waste)}${num(t('price') + ' / ' + t('u_pc') + ' (' + S.currency + ')', 'cladding.price', cl.price)}</div>
+        ${chk('cladding.deduct', cl.deduct !== false, t('deduct'))}
+        ${clInfo}` : ''}
+    </details>
+    <details class="box" data-sec="ceil" ${secOpen('ceil', r.ceiling.design !== 'none')}><summary><b>⬜ ${t('gypsumCeiling')}</b> · ${t('cd_' + r.ceiling.design)}</summary>
+      <div class="patgrid">${CEIL_DESIGNS.map(d => `<button class="pat ${r.ceiling.design === d ? 'on' : ''}" data-cdes="${d}">${ceilSvg(d)}<small>${t('cd_' + d)}</small></button>`).join('')}</div>
+      ${r.ceiling.design !== 'none' ? `<div class="g2">${len(t('designWidth'), 'ceiling.width', r.ceiling.width)}${len(t('designDrop'), 'ceiling.drop', r.ceiling.drop)}</div>
+        <p class="calcinfo">${t('extraGypsum')}: <b>${G.fmtNum(Q.designExtra(r) / 10000)} m²</b> · ${t('hiddenHint')}</p>` : ''}
     </details>
     <details class="box" data-sec="light" ${secOpen('light', L.spots.on || L.strip.on)}><summary><b>💡 ${t('lighting')}</b> ${sp.pts.length ? `· ${sp.pts.length} ${t('spotsWord')}` : ''} ${st ? `· LED ${G.fmtNum(st.length / 100)} m` : ''}</summary>
       ${chk('lights.spots.on', L.spots.on, '<b>' + t('spots') + '</b>')}
-      ${L.spots.on ? `<div class="seg" data-rseg="lights.spots.mode"><button data-v="grid" class="${L.spots.mode === 'grid' ? 'on' : ''}">${t('gridMode')}</button><button data-v="perimeter" class="${L.spots.mode === 'perimeter' ? 'on' : ''}">${t('perimMode')}</button></div>
-      <div class="g2">${L.spots.mode === 'grid' ? num(t('rowsN'), 'lights.spots.rows', L.spots.rows) + num(t('colsN'), 'lights.spots.cols', L.spots.cols) + len(t('marginOpt'), 'lights.spots.margin', L.spots.margin) : num(t('perWallN'), 'lights.spots.perWall', L.spots.perWall) + len(t('offsetWall'), 'lights.spots.offset', L.spots.offset)}
+      ${L.spots.on ? `<div class="seg" data-rseg="lights.spots.mode">${['count', 'grid', 'perimeter'].map(m => `<button data-v="${m}" class="${L.spots.mode === m ? 'on' : ''}">${t('sm_' + m)}</button>`).join('')}</div>
+      <div class="g2">${L.spots.mode === 'count' ? num(t('spotsHowMany'), 'lights.spots.count', L.spots.count) + `<div>${chk('lights.spots.corners', L.spots.corners, t('spotsCorners'))}</div>` + (L.spots.corners ? len(t('cornerMarginL'), 'lights.spots.cornerMargin', L.spots.cornerMargin) : '')
+        : L.spots.mode === 'grid' ? num(t('rowsN'), 'lights.spots.rows', L.spots.rows) + num(t('colsN'), 'lights.spots.cols', L.spots.cols) + len(t('marginOpt'), 'lights.spots.margin', L.spots.margin)
+        : num(t('perWallN'), 'lights.spots.perWall', L.spots.perWall) + len(t('offsetWall'), 'lights.spots.offset', L.spots.offset)}
         <label class="fld"><span>${t('shapeL')}</span>${sel('lights.spots.shape', [['round', t('round')], ['square', t('square')]], L.spots.shape)}</label>
-        ${len(t('spotSize'), 'lights.spots.size', L.spots.size)}
-        <label class="fld"><span>${t('lightColor')}</span>${sel('lights.spots.color', kel, L.spots.color)}</label></div>
-      <p class="calcinfo">${spInfo}</p>` : ''}
+        ${len(t('spotSize'), 'lights.spots.size', L.spots.size)}</div>
+      <p class="muted small">${t('lightColor')}</p>${colorRow('spots')}
+      <p class="calcinfo">${spInfo}</p>${spotTable}` : ''}
       ${chk('lights.strip.on', L.strip.on, '<b>' + t('hiddenLight') + '</b>')}
-      ${L.strip.on ? `<div class="g2">${len(t('offsetWall'), 'lights.strip.offset', L.strip.offset)}
-        <label class="fld"><span>${t('lightColor')}</span>${sel('lights.strip.color', kel, L.strip.color)}</label>
-        <label class="fld"><span>${t('profileShape')}</span>${sel('lights.strip.profile', [['cove', t('pCove')], ['l', t('pL')], ['double', t('pDouble')], ['flat', t('pFlat')]], L.strip.profile)}</label></div>
-        <div class="profile-ill">${profileSvg(L.strip.profile)}</div>
+      ${L.strip.on ? `<div class="g2">${len(t('offsetWall'), 'lights.strip.offset', L.strip.offset)}</div>
+        <p class="muted small">${t('lightColor')}</p>${colorRow('strip')}
+        <p class="muted small">${t('profileShape')}</p>
+        <div class="patgrid">${PROFILES.map(k => `<button class="pat prof ${L.strip.profile === k ? 'on' : ''}" data-prof="${k}">${profileSvg(k, r)}<small>${t('p_' + k)}</small></button>`).join('')}</div>
+        ${L.strip.profile === 'custom' ? `<div class="row"><button class="tb" data-a="drawProfile">✎ ${t('drawProfile')}</button></div>` : ''}
         <p class="calcinfo">LED: <b>${G.fmtNum(st.length / 100)} m</b> · ${t('profileLen')}: <b>${G.fmtNum(st.profileLength / 100)} m</b></p>` : ''}
     </details>
-    <details class="box" data-sec="furn" ${secOpen('furn', r.furniture.length > 0)}><summary><b>🛋 ${t('furniture')}</b> ${r.furniture.length ? '· ' + r.furniture.length : ''}</summary>
-      ${r.furniture.map(f => `<div class="op"><span class="swatch-mini" style="background:${esc(f.color)}"></span>${f.photo ? `<img class="fthumb" src="${f.photo}">` : ''}<b>${esc(f.name)}</b><span class="muted">${G.fmtNum(f.w)}×${G.fmtNum(f.d)}×${G.fmtNum(f.h)}</span><span class="grow"></span>
-        <button class="tb" data-a="editFurn" data-f="${f.id}">✎</button><button class="tb" data-a="rotFurn" data-f="${f.id}">⟳</button><button class="tb danger" data-a="delFurn" data-f="${f.id}">🗑</button></div>`).join('')}
+    <details class="box" data-sec="elec" ${secOpen('elec', r.sockets.length > 0)}><summary><b>🔌 ${t('electric')}</b> ${r.sockets.length ? '· ' + r.sockets.length : ''}</summary>
+      ${r.sockets.map(so => `<div class="op"><b class="code elc">${esc(so.code)}</b><span>${t('el_' + so.kind)}</span><span class="muted">${W[so.wall] ? W[so.wall].code : ''} · →${G.fmtNum(so.right)} · ↑${G.fmtNum(so.z)}</span><span class="grow"></span>
+        <button class="tb" data-a="editSock" data-s="${so.id}">✎</button><button class="tb danger" data-a="delSock" data-s="${so.id}">🗑</button></div>`).join('')}
+      <div class="row"><button class="tb pri" data-a="addSock">＋ ${t('addSocket')}</button></div>
+    </details>
+    <details class="box" data-sec="furn" ${secOpen('furn', true)}><summary><b>🛋 ${t('furniture')}</b> ${r.furniture.length ? '· ' + r.furniture.length : ''}</summary>
+      ${r.furniture.map(f => `<div class="op"><span class="swatch-mini" style="background:${esc(f.color)}"></span>${f.photo ? `<img class="fthumb" src="${f.photo}">` : ''}<b>${esc(f.name)}</b><span class="muted">${G.fmtNum(f.w)}×${G.fmtNum(f.d)}×${G.fmtNum(f.h)}${f.z ? ' ↑' + G.fmtNum(f.z) : ''}</span><span class="grow"></span>
+        <button class="tb" data-a="editFurn" data-f="${f.id}">✎</button><button class="tb" data-a="rotFurn" data-f="${f.id}">⟳</button><button class="tb" data-a="dupFurn" data-f="${f.id}">⧉</button><button class="tb danger" data-a="delFurn" data-f="${f.id}">🗑</button></div>`).join('')}
       <div class="row"><button class="tb pri" data-a="addFurn">＋ ${t('addFurniture')}</button></div>
     </details>`;
   }
-  // simple cross-section drawings of the gypsum light profile shapes
-  function profileSvg(kind) {
-    const glow = '<defs><radialGradient id="gl"><stop offset="0" stop-color="#fde68a"/><stop offset="1" stop-color="#fde68a" stop-opacity="0"/></radialGradient></defs>';
+
+  // ---- drawings: ceiling designs (plan icons) and light-profile cross sections ----
+  function ceilSvg(d) {
+    const st = 'fill="none" stroke="currentColor" stroke-width="3"';
+    const body = {
+      none: `<rect x="6" y="6" width="68" height="48" ${st}/>`,
+      frame: `<rect x="6" y="6" width="68" height="48" ${st}/><rect x="18" y="16" width="44" height="28" ${st}/><path d="M6 6 18 16M74 6 62 16M6 54 18 44M74 54 62 44" ${st} stroke-width="1.5"/>`,
+      double: `<rect x="6" y="6" width="68" height="48" ${st}/><rect x="16" y="14" width="48" height="32" ${st}/><rect x="24" y="20" width="32" height="20" ${st}/>`,
+      rect: `<rect x="6" y="6" width="68" height="48" ${st}/><rect x="18" y="16" width="44" height="28" ${st}/><rect x="22" y="20" width="36" height="20" ${st} stroke-dasharray="3 2"/>`,
+      island: `<rect x="6" y="6" width="68" height="48" ${st} stroke-dasharray="4 3"/><rect x="20" y="16" width="40" height="28" fill="currentColor" opacity=".35" ${st}/>`,
+      circle: `<rect x="6" y="6" width="68" height="48" ${st}/><circle cx="40" cy="30" r="17" ${st}/>`,
+      grooves: `<rect x="6" y="6" width="68" height="48" ${st}/><path d="M20 10V50M32 10V50M44 10V50M56 10V50" ${st} stroke-width="2"/>`,
+    }[d] || '';
+    return `<svg viewBox="0 0 80 60" width="70">${body}</svg>`;
+  }
+  const PROFILES = ['cove', 'l', 'double', 'flat', 'ushape', 'steps', 'shadow', 'wallwash', 'recessed', 'corner', 'floating', 'custom'];
+  function profileSvg(kind, r) {
+    const glow = (x, y, rr) => `<circle cx="${x}" cy="${y}" r="${rr || 14}" fill="url(#gl${kind})"/><rect x="${x - 5}" y="${y - 3}" width="10" height="5" fill="#f59e0b"/>`;
+    const p = d => `<path d="${d}" class="pr"/>`;
     const shapes = {
-      cove: '<path d="M10 10 H190 M10 10 V60 H60 V40 H80" class="pr"/><circle cx="70" cy="48" r="18" fill="url(#gl)"/><rect x="64" y="45" width="10" height="5" fill="#f59e0b"/>',
-      l: '<path d="M10 10 H190 M10 10 V40 H70 V55" class="pr"/><circle cx="60" cy="48" r="16" fill="url(#gl)"/><rect x="50" y="34" width="10" height="5" fill="#f59e0b"/>',
-      double: '<path d="M10 10 H190 M10 10 V60 H50 V35 H90 V50" class="pr"/><circle cx="80" cy="42" r="16" fill="url(#gl)"/><rect x="74" y="38" width="10" height="5" fill="#f59e0b"/>',
-      flat: '<path d="M10 10 H190 M10 10 V30 H120" class="pr"/><circle cx="110" cy="36" r="14" fill="url(#gl)"/><rect x="100" y="30" width="20" height="4" fill="#f59e0b"/>',
+      cove: p('M6 8H194M6 8V58H58V38H76') + glow(66, 46),
+      l: p('M6 8H194M6 8V38H66V54') + glow(56, 46),
+      double: p('M6 8H194M6 8V58H48V34H90V48') + glow(80, 42),
+      flat: p('M6 8H194M6 8V28H120') + glow(110, 34),
+      ushape: p('M6 8H194M6 8V56H70V36M70 36H58') + glow(64, 46),
+      steps: p('M6 8H194M6 8V62H34V48H62V34H90V24') + glow(80, 30, 12),
+      shadow: p('M6 8H194M6 8V50H80M86 50H194') + glow(83, 54, 10),
+      wallwash: p('M6 8H194M30 8V64M6 8V64') + glow(20, 30, 16),
+      recessed: p('M6 8H86M110 8H194M86 8V20H110V8') + glow(98, 18, 12),
+      corner: p('M6 8H194M6 8V64M6 44L42 8') + glow(22, 26, 14),
+      floating: p('M6 8H194M30 34H150') + glow(40, 28, 14),
     };
-    return `<svg viewBox="0 0 200 70" width="220">${glow}<style>.pr{fill:none;stroke:currentColor;stroke-width:4}</style>${shapes[kind] || shapes.cove}<text x="150" y="62" font-size="9" fill="currentColor">${t('wall')} | ${t('ceiling')}</text></svg>`;
+    let body = shapes[kind];
+    if (kind === 'custom') {
+      const pts = r && r.lights && r.lights.strip.custom;
+      body = pts && pts.length > 1 ? p('M' + pts.map(q => (6 + q.x * 188).toFixed(1) + ' ' + (8 + q.y * 56).toFixed(1)).join(' L')) + (r.lights.strip.customLed ? glow(6 + r.lights.strip.customLed.x * 188, 8 + r.lights.strip.customLed.y * 56) : '') : `<text x="100" y="40" font-size="16" text-anchor="middle" fill="currentColor">✎</text>`;
+    }
+    return `<svg viewBox="0 0 200 70" width="110"><defs><radialGradient id="gl${kind}"><stop offset="0" stop-color="#fde68a"/><stop offset="1" stop-color="#fde68a" stop-opacity="0"/></radialGradient></defs><style>.pr{fill:none;stroke:currentColor;stroke-width:4;stroke-linejoin:round}</style>${body}</svg>`;
+  }
+  // hand-drawn profile: tap points to draw the gypsum section, long-press/second button marks the LED
+  function drawProfileSheet(r) {
+    let pts = clone(r.lights.strip.custom || []), led = r.lights.strip.customLed || null, ledMode = false;
+    sheet(t('drawProfile'), `<p class="muted small">${t('drawProfileHint')}</p><canvas id="pfC" class="pfc"></canvas>
+      <div class="row"><button class="tb" id="pfUndo">↶</button><button class="tb" id="pfClr">✕</button><button class="tb" id="pfLed">💡 ${t('markLed')}</button><span class="grow"></span><button class="btn pri" id="pfOk">${t('save')}</button></div>`, (b, close) => {
+      const c = $('#pfC', b), W = c.clientWidth || 320, H = Math.round(W * 0.4), dpr = window.devicePixelRatio || 1;
+      c.width = W * dpr; c.height = H * dpr; c.style.height = H + 'px'; const ctx = c.getContext('2d'); ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      const snap = v => Math.round(v * 20) / 20;
+      const paint = () => {
+        ctx.fillStyle = '#0b1220'; ctx.fillRect(0, 0, W, H); ctx.strokeStyle = '#1e293b'; for (let i = 0; i <= 20; i++) { ctx.beginPath(); ctx.moveTo(i * W / 20, 0); ctx.lineTo(i * W / 20, H); ctx.moveTo(0, i * H / 20); ctx.lineTo(W, i * H / 20); ctx.stroke(); }
+        ctx.strokeStyle = '#e2e8f0'; ctx.lineWidth = 4; ctx.lineJoin = 'round'; ctx.beginPath(); pts.forEach((q, i) => i ? ctx.lineTo(q.x * W, q.y * H) : ctx.moveTo(q.x * W, q.y * H)); ctx.stroke();
+        if (led) { const g = ctx.createRadialGradient(led.x * W, led.y * H, 1, led.x * W, led.y * H, 26); g.addColorStop(0, '#fde68aee'); g.addColorStop(1, '#fde68a00'); ctx.fillStyle = g; ctx.fillRect(0, 0, W, H); ctx.fillStyle = '#f59e0b'; ctx.fillRect(led.x * W - 6, led.y * H - 3, 12, 6); }
+      };
+      c.onpointerdown = e => { const rc = c.getBoundingClientRect(); const q = { x: snap((e.clientX - rc.left) / rc.width), y: snap((e.clientY - rc.top) / rc.height) }; if (ledMode) { led = q; ledMode = false; $('#pfLed', b).classList.remove('on'); } else pts.push(q); paint(); };
+      $('#pfUndo', b).onclick = () => { pts.pop(); paint(); }; $('#pfClr', b).onclick = () => { pts = []; led = null; paint(); };
+      $('#pfLed', b).onclick = e => { ledMode = !ledMode; e.target.classList.toggle('on', ledMode); };
+      $('#pfOk', b).onclick = () => { close(); commit(() => { r.lights.strip.custom = pts; r.lights.strip.customLed = led; }); };
+      paint();
+    }, { wide: true });
   }
 
+  // ---- electrical points ----
+  function socketSheet(r, so, wallIdx, along) {
+    const editing = !!so, W = G.walls(r);
+    const cur = so ? clone(so) : { id: uid(), kind: 'socket', wall: wallIdx || 0, right: G.r2(along != null ? along : 30), z: 30, code: '' };
+    sheet(editing ? t('edit') : t('addSocket'), `<div class="patgrid">${SOCKETS.map(k => `<button class="pat ${cur.kind === k ? 'on' : ''}" data-sk="${k}"><span class="elicon">${EL_ICON[k]}</span><small>${t('el_' + k)}</small></button>`).join('')}</div>
+      <label class="fld"><span>${t('wall')}</span><select id="soW">${W.map((w, i) => `<option value="${i}" ${i === cur.wall ? 'selected' : ''}>${w.code} — ${fmtL(w.length)}</option>`).join('')}</select></label>
+      <div class="g2">${lenField(t('fromRight'), cur.right, 'id="soR"')}${lenField(t('heightFloor'), cur.z, 'id="soZ"')}</div>
+      <div class="row">${[30, 110, 120, 220].map(h => `<button class="chip" data-hz="${h}">↑${h}</button>`).join('')}</div>
+      <div class="row end">${editing ? '<button class="btn danger" id="soDel">🗑</button>' : ''}<button class="btn" data-close>${t('cancel')}</button><button class="btn pri" id="soOk">${t('save')}</button></div>`, (b, close) => {
+      $$('[data-sk]', b).forEach(x => x.onclick = () => { cur.kind = x.dataset.sk; $$('[data-sk]', b).forEach(y => y.classList.toggle('on', y === x)); if (!editing && x.dataset.sk.startsWith('switch')) $('#soZ', b).value = 120; });
+      $$('[data-hz]', b).forEach(x => x.onclick = () => { $('#soZ', b).value = x.dataset.hz; });
+      const del = $('#soDel', b); if (del) del.onclick = () => { close(); commit(() => { r.sockets = r.sockets.filter(x => x.id !== so.id); renumberSockets(r); }); };
+      $('#soOk', b).onclick = () => {
+        const wi = +$('#soW', b).value, R = parse($('#soR', b).value), Z = parse($('#soZ', b).value);
+        if (!(R >= 0 && R <= W[wi].length && Z >= 0 && Z <= r.height)) { toast(t('invalid')); return; }
+        close(); commit(() => { Object.assign(cur, { wall: wi, right: R, z: Z }); const i = r.sockets.findIndex(x => x.id === cur.id); if (i >= 0) r.sockets[i] = cur; else r.sockets.push(cur); renumberSockets(r); });
+      };
+    });
+  }
+  const EL_ICON = { socket: '⏚', socket2: '⏚⏚', switch: '⏻', switch2: '⏻⏻', tvPoint: '📺', netPoint: '🌐', acPoint: '❄', usb: '⇌' };
+  function renumberSockets(r) { const k = {}; for (const so of r.sockets) { const p = so.kind.startsWith('switch') ? 'SW' : so.kind === 'tvPoint' ? 'TV' : so.kind === 'netPoint' ? 'NET' : so.kind === 'acPoint' ? 'AC' : so.kind === 'usb' ? 'USB' : 'P'; k[p] = (k[p] || 0) + 1; so.code = p + k[p]; } }
+
   // ---- furniture ----
-  // first place inside the room where a w×d item fits without touching other furniture (scans from the first corner)
   function freeSpot(r, w, d) {
     const f = window.Lights.frame(r), step = 10, pad = 2;
-    const boxes = (r.furniture || []).map(x => D.furnCorners(x));
+    const boxes = (r.furniture || []).filter(x => !x.z).map(x => D.furnCorners(x));
     const overlap = (A, B) => { const ax = A.map(p => p.x), ay = A.map(p => p.y), bx = B.map(p => p.x), by = B.map(p => p.y); return Math.min(...ax) < Math.max(...bx) && Math.max(...ax) > Math.min(...bx) && Math.min(...ay) < Math.max(...by) && Math.max(...ay) > Math.min(...by); };
     for (let v = f.v0 + d / 2 + pad; v <= f.v1 - d / 2; v += step) for (let u = f.u0 + w / 2 + pad; u <= f.u1 - w / 2; u += step) {
-      const c = f.toW(u, v), it = { x: c.x, y: c.y, w, d, rot: 0 }, P = D.furnCorners(it);
+      const c = f.toW(u, v), P = D.furnCorners({ x: c.x, y: c.y, w, d, rot: 0 });
       if (P.every(p => G.pointInPoly(p, r.corners)) && !boxes.some(B => overlap(P, B))) return { x: G.r2(c.x), y: G.r2(c.y) };
     }
     const c = G.centroid(r.corners); return { x: G.r2(c.x), y: G.r2(c.y) };
   }
-  function furnSheet(r, f) {
-    const editing = !!f;
-    const cur = f ? clone(f) : null;
-    const presetBtns = FURN_PRESETS.map(([k, w, d, h, c]) => `<button class="fpre" data-pre="${k}"><span style="background:${c}"></span>${t('f_' + k)}<small>${w}×${d}</small></button>`).join('');
-    const libBtns = (S.library.furniture || []).map(x => `<button class="fpre" data-libf="${x.id}">${x.photo ? `<img src="${x.photo}">` : `<span style="background:${x.color}"></span>`}${esc(x.name)}<small>${G.fmtNum(x.w)}×${G.fmtNum(x.d)}</small></button>`).join('');
-    const form = it => `
-      <div class="row">${it.photo ? `<img class="fbig" src="${it.photo}">` : ''}<button class="tb" id="fuCam">📷 ${t('takePhoto')}</button><button class="tb" id="fuGal">🖼</button></div>
-      <label class="fld"><span>${t('roomName')}</span><input id="fuName" value="${esc(it.name)}"></label>
-      <div class="g3x">${lenField(t('width'), it.w, 'id="fuW"')}${lenField(t('depth'), it.d, 'id="fuD"')}${lenField(t('height'), it.h, 'id="fuH"')}</div>
-      <div class="row"><span>${t('color')}</span><input type="color" id="fuC" value="${esc(it.color)}"><code id="fuCx">${esc(it.color)}</code><span class="grow"></span>
-        <label class="sw"><input type="checkbox" id="fuSave" ${editing ? '' : ''}><span>${t('saveToLib')}</span></label></div>
-      <div class="row end">${editing ? `<button class="btn danger" id="fuDel">🗑</button>` : ''}<button class="btn" data-close>${t('cancel')}</button><button class="btn pri" id="fuOk">${t('save')}</button></div>`;
-    sheet(editing ? f.name : t('addFurniture'), editing ? '<div id="fuBody"></div>' : `<p class="muted">${t('pickPreset')}</p><div class="fgrid">${presetBtns}</div>${libBtns ? `<h4>📚 ${t('library')}</h4><div class="fgrid">${libBtns}</div>` : ''}
-      <div class="row"><button class="btn" id="fuCustom">＋ ${t('customItem')}</button><button class="btn" id="fuPhoto">📷 ${t('fromPhotoItem')}</button></div><div id="fuBody"></div>`, (b, close) => {
-      let it = cur;
-      const show = () => {
-        $('#fuBody', b).innerHTML = form(it); $('#fuBody', b).scrollIntoView({ behavior: 'smooth' });
-        $('#fuC', b).oninput = e => { $('#fuCx', b).textContent = e.target.value; };
-        const ph = src => pickPhoto(src).then(c => { it = Object.assign(readF(), { photo: thumb(c, 256), color: avgColor(c) }); show(); }).catch(e => { if (!/cancel/i.test(String(e && e.message))) toast(t('photoErr')); });
-        $('#fuCam', b).onclick = () => ph('camera'); $('#fuGal', b).onclick = () => ph('gallery');
-        const del = $('#fuDel', b); if (del) del.onclick = () => { close(); commit(() => { r.furniture = r.furniture.filter(x => x.id !== f.id); }); };
-        $('#fuOk', b).onclick = () => {
-          const v = readF(); if (!(v.w > 0 && v.d > 0 && v.h > 0)) { toast(t('invalid')); return; }
-          if ($('#fuSave', b).checked) { S.library.furniture.push({ id: uid(), name: v.name, w: v.w, d: v.d, h: v.h, color: v.color, photo: v.photo || '' }); LS.set('settings', S); }
-          close();
-          commit(() => {
-            if (editing) Object.assign(r.furniture.find(x => x.id === f.id), v);
-            else { const pos = freeSpot(r, v.w, v.d); r.furniture.push(Object.assign({ id: uid(), x: pos.x, y: pos.y, rot: 0 }, v)); }
-          });
-        };
-      };
-      const readF = () => ({ name: $('#fuName', b).value.trim() || it.name, w: parse($('#fuW', b).value), d: parse($('#fuD', b).value), h: parse($('#fuH', b).value), color: $('#fuC', b).value, photo: it.photo || '', type: it.type || 'custom' });
-      if (editing) { show(); return; }
-      $$('[data-pre]', b).forEach(x => x.onclick = () => { const p = FURN_PRESETS.find(q => q[0] === x.dataset.pre); it = { type: p[0], name: t('f_' + p[0]), w: p[1], d: p[2], h: p[3], color: p[4], photo: '' }; show(); });
-      $$('[data-libf]', b).forEach(x => x.onclick = () => { const p = S.library.furniture.find(q => q.id === x.dataset.libf); it = Object.assign({ type: 'lib' }, clone(p)); delete it.id; show(); });
-      $('#fuCustom', b).onclick = () => { it = { type: 'custom', name: t('customItem'), w: 100, d: 60, h: 80, color: '#a78bfa', photo: '' }; show(); };
-      $('#fuPhoto', b).onclick = () => pickPhoto('camera').then(c => { it = { type: 'custom', name: t('customItem'), w: 100, d: 60, h: 80, color: avgColor(c), photo: thumb(c, 256) }; show(); }).catch(e => { if (!/cancel/i.test(String(e && e.message))) toast(t('photoErr')); });
+  // distances from a furniture item to the room's sides (along the first wall = u, across = v)
+  function furnDistances(r, f) {
+    const fr = window.Lights.frame(r), P = r.corners, a = P[0], b = P[1], L = G.dist(a, b) || 1, ux = (b.x - a.x) / L, uy = (b.y - a.y) / L;
+    const loc = D.furnCorners(f).map(p => ({ u: (p.x - a.x) * ux + (p.y - a.y) * uy, v: (p.x - a.x) * -uy + (p.y - a.y) * ux }));
+    const u0 = Math.min(...loc.map(p => p.u)), u1 = Math.max(...loc.map(p => p.u)), v0 = Math.min(...loc.map(p => p.v)), v1 = Math.max(...loc.map(p => p.v));
+    const W = G.walls(r), side = (nx, ny) => { let best = null, bd = -2; W.forEach(w => { const n = G.outward(w.a, w.b), dn = (n.x * ux + n.y * uy) * nx + (n.x * -uy + n.y * ux) * ny; if (dn > bd + 1e-6) { bd = dn; best = w.code; } }); return best; };
+    return { ux, uy, sides: [
+      { k: 'u0', wall: side(-1, 0), d: u0 - fr.u0, axis: 'u', sign: 1 }, { k: 'u1', wall: side(1, 0), d: fr.u1 - u1, axis: 'u', sign: -1 },
+      { k: 'v0', wall: side(0, -1), d: v0 - fr.v0, axis: 'v', sign: 1 }, { k: 'v1', wall: side(0, 1), d: fr.v1 - v1, axis: 'v', sign: -1 }] };
+  }
+  function addFurnitureQuick(r, preset) {
+    const [type, w, d, h, color, z] = preset;
+    const pos = z ? (() => { const c = G.centroid(r.corners); return { x: G.r2(c.x), y: G.r2(c.y) }; })() : freeSpot(r, w, d);
+    const f = { id: uid(), type, name: t('f_' + type), w, d, h, z: z || 0, color, photo: '', x: pos.x, y: pos.y, rot: 0 };
+    if (type === 'stairs') f.steps = 16;
+    commit(() => { r.furniture.push(f); sel = r.id; selFurn = f.id; });
+    toast('✓ ' + f.name); return f;
+  }
+  function furnPicker(r) {
+    const cats = ['bed', 'living', 'office', 'dining', 'kitchen', 'bath', 'other'];
+    sheet(t('addFurniture') + ' — ' + r.name, `<p class="muted small">${t('pickPresetQuick')}</p>
+      ${cats.map(c => `<h4>${t('fc_' + c)}</h4><div class="fgrid">${FURN_PRESETS.filter(p => p[6] === c).map(p => `<button class="fpre" data-pre="${p[0]}"><span class="fico">${FURN_ICON[p[0]] || '▭'}</span>${t('f_' + p[0])}<small>${p[1]}×${p[2]}</small></button>`).join('')}</div>`).join('')}
+      ${(S.library.furniture || []).length ? `<h4>📚 ${t('library')}</h4><div class="fgrid">${S.library.furniture.map(x => `<button class="fpre" data-libf="${x.id}">${x.photo ? `<img src="${x.photo}">` : `<span style="background:${x.color}"></span>`}${esc(x.name)}<small>${G.fmtNum(x.w)}×${G.fmtNum(x.d)}</small></button>`).join('')}</div>` : ''}
+      <div class="row"><button class="btn" id="fuCustom">＋ ${t('customItem')}</button><button class="btn" id="fuPhoto">📷 ${t('fromPhotoItem')}</button></div>`, (b, close) => {
+      $$('[data-pre]', b).forEach(x => x.onclick = () => { close(); const f = addFurnitureQuick(r, FURN_PRESETS.find(q => q[0] === x.dataset.pre)); afterAdd(r, f); });
+      $$('[data-libf]', b).forEach(x => x.onclick = () => { const p = S.library.furniture.find(q => q.id === x.dataset.libf); close(); const f = addFurnitureQuick(r, [p.type || 'custom', p.w, p.d, p.h, p.color, p.z || 0]); commit(() => { const ff = r.furniture.find(q => q.id === f.id); ff.name = p.name; ff.photo = p.photo || ''; }); afterAdd(r, f); });
+      $('#fuCustom', b).onclick = () => { close(); const f = addFurnitureQuick(r, ['custom', 100, 60, 80, '#a78bfa', 0]); furnSheet(r, r.furniture.find(q => q.id === f.id)); };
+      $('#fuPhoto', b).onclick = () => pickPhoto('camera').then(c => { close(); const f = addFurnitureQuick(r, ['custom', 100, 60, 80, avgColor(c), 0]); commit(() => { const ff = r.furniture.find(q => q.id === f.id); ff.photo = thumb(c, 256); }); furnSheet(r, r.furniture.find(q => q.id === f.id)); }).catch(e => { if (!/cancel/i.test(String(e && e.message))) toast(t('photoErr')); });
     }, { wide: true });
   }
-
+  function afterAdd(r, f) { if (tab === 'plan') { drawPlan(); } const ff = r.furniture.find(q => q.id === f.id); if (ff) setTimeout(() => furnSheet(r, ff), 150); }
+  const FURN_ICON = { bedDouble: '🛏', bedSingle: '🛏', wardrobe: '🚪', nightstand: '🗄', sofa: '🛋', armchair: '💺', coffeeTable: '▭', tv: '📺', tvWall: '🖼', tvUnit: '📺', bookshelf: '📚', plant: '🪴', rug: '🟥', curtain: '🪟',
+    computerDesk: '🖥', desk: '🖊', officeChair: '🪑', laptop: '💻', monitor: '🖥', diningTable: '🍽', chair: '🪑', kitchenBase: '🗄', wallCabinet: '🗄', fridge: '🧊', bathtub: '🛁', toilet: '🚽', washbasin: '🚰', shower: '🚿', stairs: '🪜' };
+  function furnSheet(r, f) {
+    if (!f) { furnPicker(r); return; }
+    const ds = furnDistances(r, f);
+    sheet(f.name, `
+      <div class="row">${f.photo ? `<img class="fbig" src="${f.photo}">` : `<span class="fico big">${FURN_ICON[f.type] || '▭'}</span>`}<button class="tb" id="fuCam">📷 ${t('takePhoto')}</button><button class="tb" id="fuGal">🖼</button></div>
+      <label class="fld"><span>${t('roomName')}</span><input id="fuName" value="${esc(f.name)}"></label>
+      <div class="g3x">${lenField(t('width'), f.w, 'id="fuW"')}${lenField(t('depth'), f.d, 'id="fuD"')}${lenField(t('height'), f.h, 'id="fuH"')}</div>
+      <div class="g2">${lenField(t('heightFloor'), f.z || 0, 'id="fuZ"')}${lenField(t('toCeiling'), r.height - (f.z || 0) - f.h, 'id="fuTop"')}</div>
+      ${f.type === 'stairs' ? numField(t('stepsN'), f.steps || 16, 'id="fuSteps"') + `<p class="calcinfo">${t('stepRise')}: <b>${G.fmtNum(f.h / (f.steps || 16), 1)}</b> cm · ${t('stepRun')}: <b>${G.fmtNum(f.d / (f.steps || 16), 1)}</b> cm</p>` : ''}
+      <h4>${t('distWalls')}</h4>
+      <div class="g2">${ds.sides.map(sd => lenField(t('fromWallX') + ' ' + sd.wall, G.r2(sd.d), `data-side="${sd.k}" data-orig="${G.r2(sd.d)}"`)).join('')}</div>
+      <div class="row"><span>${t('color')}</span><input type="color" id="fuC" value="${esc(f.color)}"><code id="fuCx">${esc(f.color)}</code><span class="grow"></span>
+        <button class="tb" id="fuRot">⟳ 90°</button><label class="sw"><input type="checkbox" id="fuSave"><span>${t('saveToLib')}</span></label></div>
+      <div class="row end"><button class="btn danger" id="fuDel">🗑</button><button class="btn" data-close>${t('cancel')}</button><button class="btn pri" id="fuOk">${t('save')}</button></div>`, (b, close) => {
+      let photo = f.photo || '', rot = f.rot || 0;
+      $('#fuC', b).oninput = e => { $('#fuCx', b).textContent = e.target.value; };
+      const ph = src => pickPhoto(src).then(c => { photo = thumb(c, 256); $('#fuC', b).value = avgColor(c); $('#fuCx', b).textContent = $('#fuC', b).value; toast('📷 ✓'); }).catch(e => { if (!/cancel/i.test(String(e && e.message))) toast(t('photoErr')); });
+      $('#fuCam', b).onclick = () => ph('camera'); $('#fuGal', b).onclick = () => ph('gallery');
+      $('#fuRot', b).onclick = () => { rot = (rot + 90) % 360; toast('⟳ ' + rot + '°'); };
+      $('#fuTop', b).onchange = () => { const top = parse($('#fuTop', b).value), h = parse($('#fuH', b).value); if (top >= 0 && h > 0) $('#fuZ', b).value = showVal(G.r2(r.height - top - h)); };
+      $('#fuDel', b).onclick = () => { close(); commit(() => { r.furniture = r.furniture.filter(x => x.id !== f.id); }); };
+      $('#fuOk', b).onclick = () => {
+        const v = { name: $('#fuName', b).value.trim() || f.name, w: parse($('#fuW', b).value), d: parse($('#fuD', b).value), h: parse($('#fuH', b).value), z: parse($('#fuZ', b).value) || 0, color: $('#fuC', b).value, photo, rot };
+        if (!(v.w > 0 && v.d > 0 && v.h > 0)) { toast(t('invalid')); return; }
+        if ($('#fuSteps', b)) v.steps = Math.max(2, Math.round(+$('#fuSteps', b).value || 16));
+        if ($('#fuSave', b).checked) { S.library.furniture.push({ id: uid(), type: f.type, name: v.name, w: v.w, d: v.d, h: v.h, z: v.z, color: v.color, photo }); LS.set('settings', S); }
+        close();
+        commit(() => {
+          const ff = r.furniture.find(x => x.id === f.id); Object.assign(ff, v);
+          // apply any distance the user typed: move the item so that side is exactly that far from its wall
+          $$('[data-side]', b).forEach(inp => {
+            const want = parse(inp.value); if (!(want >= 0) || Math.abs(want - +inp.dataset.orig) < 0.05) return;
+            const cur = furnDistances(r, ff).sides.find(sd => sd.k === inp.dataset.side); const delta = (want - cur.d) * cur.sign;
+            if (Math.abs(delta) < 0.05) return;
+            const ux = ds.ux, uy = ds.uy;
+            if (cur.axis === 'u') { ff.x = G.r2(ff.x + ux * delta); ff.y = G.r2(ff.y + uy * delta); } else { ff.x = G.r2(ff.x - uy * delta); ff.y = G.r2(ff.y + ux * delta); }
+          });
+        });
+      };
+    }, { wide: true });
+  }
   // ---- materials library (gypsum boards, tiles, ceramics, furniture) ----
   function librarySheet(kind) {
     kind = kind || 'tiles';
-    const kinds = ['tiles', 'ceramics', 'boards', 'furniture'];
+    const kinds = ['tiles', 'ceramics', 'boards', 'cladding', 'furniture'];
     sheet('📚 ' + t('library'), '<div id="lbB"></div>', (b, close) => {
       const draw = () => {
         const list = S.library[kind] || [];
@@ -1098,29 +1288,56 @@
 
   // ---------------- 3D tab ----------------
   let v3Mounted = false, v3Refit = true;
+  let v3Mode = 'orbit';
   function render3D() {
-    const el = $('#page-3d');
     const v = P.v3;
     if (v.roomId && !room(v.roomId)) v.roomId = '';
-    $('#v3Bar').innerHTML = `<select id="v3Room"><option value="">${t('house')}</option>${P.rooms.map(r => `<option value="${r.id}" ${r.id === v.roomId ? 'selected' : ''}>${esc(r.name)}</option>`).join('')}</select>
-      ${['windows', 'doors', 'columns', 'ceiling', 'labels', 'furniture', 'lights'].map(k => `<button class="chip ${v[k] ? 'on' : ''}" data-v3="${k}">${t('show' + k[0].toUpperCase() + k.slice(1))}</button>`).join('')}
+    const walk = v3Mode === 'walk';
+    $('#v3Bar').innerHTML = `<div class="seg v3seg"><button data-v3m="orbit" class="${!walk ? 'on' : ''}">🧊 ${t('outsideView')}</button><button data-v3m="walk" class="${walk ? 'on' : ''}">🚶 ${t('insideView')}</button></div>
+      <select id="v3Room"><option value="">${t('house')}</option>${P.rooms.map(r => `<option value="${r.id}" ${r.id === v.roomId ? 'selected' : ''}>${esc(r.name)}</option>`).join('')}</select>
+      ${['windows', 'doors', 'columns', 'ceiling', 'labels', 'furniture', 'lights'].filter(k => !(walk && (k === 'ceiling' || k === 'labels' || k === 'columns'))).map(k => `<button class="chip ${v[k] ? 'on' : ''}" data-v3="${k}">${t('show' + k[0].toUpperCase() + k.slice(1))}</button>`).join('')}
       <button class="chip" data-a="v3snap">📷</button>`;
-    $('#v3Hint').textContent = t('tap3d');
+    $('#v3Hint').textContent = walk ? t('walkHint') : t('tap3d');
+    $('#v3Joy').hidden = !walk;
     const go3 = () => {
       if (!window.View3D) return;
-      if (!v3Mounted) { window.View3D.mount($('#v3Canvas')); v3Mounted = true; window.View3D.onPick = pick3d; }
+      const V = window.View3D;
+      if (!v3Mounted) {
+        V.mount($('#v3Canvas')); v3Mounted = true; V.onPick = pick3d;
+        V.onFurnMove = (fid, x, y) => { for (const r of P.rooms) { const f = (r.furniture || []).find(q => q.id === fid); if (f) { undoStack.push(snap()); redoStack = []; f.x = x; f.y = y; saveProject(); } } };
+        V.onFurnTap = fid => { for (const r of P.rooms) { const f = (r.furniture || []).find(q => q.id === fid); if (f) furnSheet(r, f); } };
+        bindJoystick();
+      }
       const rooms = v.roomId ? P.rooms.filter(r => r.id === v.roomId) : P.rooms;
-      window.View3D.show(rooms, Object.assign({}, v, { columnSize: S.colSize, colColor: S.colColor, colMode: S.colMode, lib: S.library, calc: P.calc, furniture: v.furniture, lightsOn: v.lights }), v3Refit); v3Refit = false;
+      if (V.mode !== v3Mode) { V.mode = v3Mode; V.walk.room = v.roomId || (sel || (P.rooms[0] && P.rooms[0].id)); V.controls.enabled = v3Mode === 'orbit'; v3Refit = true; }
+      V.show(walk ? P.rooms : rooms, Object.assign({}, v, { columnSize: S.colSize, colColor: S.colColor, colMode: S.colMode, lib: S.library, calc: P.calc, furniture: v.furniture, lightsOn: v.lights }), v3Refit); v3Refit = false;
     };
     if (window.View3D) requestAnimationFrame(go3); else window.addEventListener('view3d-ready', () => requestAnimationFrame(go3), { once: true });
-    void el;
+  }
+  // on-screen joystick for walking inside
+  function bindJoystick() {
+    const j = $('#v3Joy'), k = $('.knob', j); let act = null;
+    const move = e => { const rc = j.getBoundingClientRect(), cx = rc.left + rc.width / 2, cy = rc.top + rc.height / 2, R = rc.width / 2;
+      let dx = (e.clientX - cx) / R, dy = (e.clientY - cy) / R; const m = Math.hypot(dx, dy); if (m > 1) { dx /= m; dy /= m; }
+      k.style.transform = `translate(${dx * R * 0.6}px, ${dy * R * 0.6}px)`; window.View3D.setMove(dx, -dy); };
+    j.addEventListener('pointerdown', e => { act = e.pointerId; j.setPointerCapture(e.pointerId); move(e); e.stopPropagation(); });
+    j.addEventListener('pointermove', e => { if (act === e.pointerId) move(e); });
+    const end = () => { act = null; k.style.transform = ''; window.View3D.setMove(0, 0); };
+    j.addEventListener('pointerup', end); j.addEventListener('pointercancel', end);
   }
   function pick3d(d) {
     const r = room(d.roomId); if (!r) return;
     const w = G.walls(r)[d.wall];
     sheet(r.name + ' — ' + t('wall') + ' ' + w.code, `<p>${fmtL(w.length)} × ${fmtL(r.height)}</p>
-      <div class="row"><button class="btn pri" data-x="window">${t('addWindow')}</button><button class="btn pri" data-x="door">${t('addDoor')}</button><button class="btn" data-x="elev">▭ ${t('elevation')}</button></div>`, (b, close) => {
-      $$('[data-x]', b).forEach(btn => btn.onclick = () => { close(); if (btn.dataset.x === 'elev') elevationSheet(r, d.wall); else openingForm(r, d.wall, btn.dataset.x, null); });
+      <div class="row"><button class="btn pri" data-x="window">${t('addWindow')}</button><button class="btn pri" data-x="door">${t('addDoor')}</button><button class="btn" data-x="sock">🔌 ${t('addSocket')}</button>
+      <button class="btn" data-x="clad">🪨 ${t('cladding')}</button><button class="btn" data-x="elev">▭ ${t('elevation')}</button></div>`, (b, close) => {
+      $$('[data-x]', b).forEach(btn => btn.onclick = () => {
+        close(); const x = btn.dataset.x;
+        if (x === 'elev') elevationSheet(r, d.wall);
+        else if (x === 'sock') socketSheet(r, null, d.wall, w.length / 2);
+        else if (x === 'clad') { ensureRoom(r); commit(() => { r.cladding.on = true; r.cladding.walls[d.wall] = !r.cladding.walls[d.wall]; }); }
+        else openingForm(r, d.wall, x, null);
+      });
     });
   }
 
@@ -1168,6 +1385,8 @@
         <label class="fld"><span>${t('layers')}</span><select data-q="gypsum.layers" data-num><option value="1" ${c.gypsum.layers == 1 ? 'selected' : ''}>1</option><option value="2" ${c.gypsum.layers == 2 ? 'selected' : ''}>2</option></select></label>
         ${qNum(t('waste'), 'gypsum.waste')}${qPrice('gypsum.price', 'u_pc')}</div>
       ${qChk(t('deduct'), 'gypsum.deduct')}
+      <div class="g2">${qPrice('gypsum.installPrice', 'u_m2').replace(t('price'), t('installPrice'))}<div>${qChk(t('includeMaterials'), 'gypsum.materials')}</div></div>
+      <p class="muted small">${t('installHint')}</p>
       ${qSub('gypsum.profiles', t('profiles'), qNum(t('spacing'), 'gypsum.profiles.spacing') + qNum(t('ceilRate'), 'gypsum.profiles.ceilRate') + qLen(t('barL'), 'gypsum.profiles.barL') + qPrice('gypsum.profiles.price', 'u_bar'))}
       ${qSub('gypsum.screws', t('screws'), qNum(t('perM2pcs'), 'gypsum.screws.rate') + qNum(t('boxPcs'), 'gypsum.screws.box') + qPrice('gypsum.screws.price', 'u_box'))}
       ${qSub('gypsum.tape', t('tape'), qNum(t('mPerM2'), 'gypsum.tape.rate') + qNum(t('rollM'), 'gypsum.tape.roll') + qPrice('gypsum.tape.price', 'u_roll'))}
@@ -1188,16 +1407,18 @@
       <div class="row"><button class="tb" data-a="openLib" data-lib="ceramics">📚 ${t('fromLibrary')}</button></div>
       ${roomSel('ceramic', ['walls'])}`)}
     ${section('lighting', t('lighting'), `<p class="muted small">${t('lightingQtyHint')}</p><div class="g2">${qPrice('lighting.spotPrice', 'u_pc')}${numField(t('stripPrice') + ' (' + S.currency + ' / ' + t('u_m') + ')', c.lighting.stripPrice, 'data-q="lighting.stripPrice"', { cls: 'price' })}${numField(t('profilePrice') + ' (' + S.currency + ' / ' + t('u_m') + ')', c.lighting.profilePrice, 'data-q="lighting.profilePrice"', { cls: 'price' })}</div>`)}
+    ${section('cladding', t('cladding'), `<p class="muted small">${t('claddingQtyHint')}</p><div class="g2">${qPrice('cladding.installPrice', 'u_m2').replace(t('price'), t('installPrice'))}</div>`)}
+    ${section('electric', t('electric'), `<p class="muted small">${t('electricQtyHint')}</p><div class="g2">${SOCKETS.map(k => numField(t('el_' + k) + ' (' + S.currency + ')', (c.electric.prices || {})[k] || 0, `data-q="electric.prices.${k}"`, { cls: 'price' })).join('')}</div>`)}
     ${section('plaster', t('plaster'), `<div class="g2">${qNum(t('thick'), 'plaster.thick')}${qPrice('plaster.price', 'u_m2')}</div>${qChk(t('deduct'), 'plaster.deduct')}${roomSel('plaster', ['ceiling', 'walls'])}`)}
     ${section('blocks', t('blocks'), `<div class="g2">${qLen(t('blockL'), 'blocks.blockL')}${qLen(t('blockH'), 'blocks.blockH')}${qNum(t('joint'), 'blocks.joint')}${qNum(t('waste'), 'blocks.waste')}${qPrice('blocks.price', 'u_pc')}</div>${qChk(t('deduct'), 'blocks.deduct')}${roomSel('blocks', ['walls'])}`)}
     `;
     renderQtyResults();
   }
   function resultsTable(res, withCost) {
-    const sections = ['tiles', 'gypsum', 'paint', 'ceramic', 'lighting', 'plaster', 'blocks'];
+    const sections = ['tiles', 'gypsum', 'cladding', 'paint', 'ceramic', 'lighting', 'electric', 'plaster', 'blocks'];
     return `<table class="res"><thead><tr><th>${t('item')}</th><th>${t('qty')}</th><th>${t('unit')}</th>${withCost ? `<th>${t('cost')}</th>` : ''}</tr></thead><tbody>
       ${sections.map(s => { const ls = res.lines.filter(l => l.section === s); if (!ls.length) return ''; return `<tr class="sec"><td colspan="${withCost ? 4 : 3}">${t(s)}</td></tr>` +
-        ls.map(l => `<tr><td>${t(l.key)}${l.note ? ` <small class="muted">(${esc(l.note)})</small>` : ''}</td><td class="num">${G.fmtNum(l.qty, 2)}</td><td>${t('u_' + l.unit)}</td>${withCost ? `<td class="num">${l.cost ? money(l.cost) : ''}</td>` : ''}</tr>`).join(''); }).join('')}
+        ls.map(l => `<tr><td>${t(l.key)}${l.note ? ` <small class="muted">(${esc(l.note)})</small>` : ''}</td><td class="num">${G.fmtNum(l.qty, 2)}</td><td>${l.unit === 'money' ? S.currency : t('u_' + l.unit)}</td>${withCost ? `<td class="num">${l.cost ? money(l.cost) : ''}</td>` : ''}</tr>`).join(''); }).join('')}
       </tbody>${withCost && res.total ? `<tfoot><tr><td colspan="3">${t('total')}</td><td class="num">${money(res.total)}</td></tr></tfoot>` : ''}</table>`;
   }
   function renderQtyResults() {
@@ -1273,7 +1494,7 @@
       <div class="chips" id="sTypes">${typesHtml()}</div>
       <div class="row"><input id="sTypeIn" class="grow" placeholder="${t('typeName')}"><button class="btn" id="sTypeAdd">＋ ${t('addType')}</button></div>
       <div class="row end"><button class="btn" data-close>${t('cancel')}</button><button class="btn pri" id="sOk">${t('save')}</button></div>
-      <p class="muted center">MHM Plan v1.3.0</p>`, (b, close) => {
+      <p class="muted center">MHM Plan v2.0.0</p>`, (b, close) => {
       let col = S.colColor; const types = clone(S.types || []);
       const setCol = c => { col = c; $('#sColC', b).value = c; $$('.swatch', b).forEach(x => x.classList.toggle('on', x.dataset.c === c)); };
       $$('.swatch', b).forEach(x => x.onclick = () => setCol(x.dataset.c));
@@ -1328,10 +1549,28 @@
         case 'scan': scanStart(); break;
         case 'startDraw': mode = 'draw'; drawPts = []; preview = null; sel = null; renderPlanUI(); break;
         case 'cancelDraw': mode = 'select'; drawPts = []; preview = null; renderPlanUI(); break;
+        case 'ceilView': ceilView = !ceilView; renderPlanUI(); break;
+        case 'opClose': selOp = null; renderPlanUI(); break;
+        case 'opSet': opSetValue(a.dataset.k); break;
+        case 'opFull': { const rr = room(selOp.roomId), op = rr.openings.find(o => o.id === selOp.id); openingForm(rr, op.wall, op.kind, op); break; }
+        case 'opDel': { const rr = room(selOp.roomId); if (confirm(t('delete') + '?')) { commit(() => { rr.openings = rr.openings.filter(o => o.id !== selOp.id); }); selOp = null; renderPlanUI(); } break; }
+        case 'opNudge': { const rr = room(selOp.roomId), op = rr.openings.find(o => o.id === selOp.id), L = G.walls(rr)[op.wall].length; const nr = Math.max(0, Math.min(L - op.width, op.right + +a.dataset.d)); commit(() => { op.right = G.r2(nr); op.left = G.r2(L - nr - op.width); op.auto = {}; }); break; }
         case 'lightsL': lightsOn = !lightsOn; renderPlanUI(); break;
         case 'relabel': { const rr = room(roomView); ask(t('relabelSeq'), t('startLetter'), rr.labels[0], v => { if (!v) return; commit(() => { rr.labels = seqLabels(v, rr.labels.length); }); }); break; }
         case 'openLib': librarySheet(a.dataset.lib); break;
-        case 'addFurn': furnSheet(room(roomView), null); break;
+        case 'addFurn': furnPicker(room(roomView)); break;
+        case 'addFurnPlan': if (r) furnPicker(r); break;
+        case 'addSockPlan': if (r) socketSheet(r, null, 0, null); break;
+        case 'dupFurn': { const rr = room(roomView); commit(() => { const f = rr.furniture.find(x => x.id === a.dataset.f); const n = Object.assign(clone(f), { id: uid(), x: f.x + 20, y: f.y - 20 }); rr.furniture.push(n); }); break; }
+        case 'addSock': socketSheet(room(roomView), null, 0, null); break;
+        case 'editSock': { const rr = room(roomView); socketSheet(rr, rr.sockets.find(x => x.id === a.dataset.s)); break; }
+        case 'delSock': { const rr = room(roomView); commit(() => { rr.sockets = rr.sockets.filter(x => x.id !== a.dataset.s); renumberSockets(rr); }); break; }
+        case 'floorPhoto': { const rr = room(roomView); pickPhoto('gallery').then(c => commit(() => { rr.floor.photo = thumb(c, 384); rr.floor.color = avgColor(c); })).catch(e => { if (!/cancel/i.test(String(e && e.message))) toast(t('photoErr')); }); break; }
+        case 'floorPhotoDel': { const rr = room(roomView); commit(() => { rr.floor.photo = ''; }); break; }
+        case 'floorAll': { const rr = room(roomView); commit(() => P.rooms.forEach(x => { x.floor = clone(rr.floor); })); toast('✓'); break; }
+        case 'floorToQty': { const rr = room(roomView); P.calc.tiles.tileL = rr.floor.L; P.calc.tiles.tileW = rr.floor.W; P.calc.tiles.mode = 'piece'; saveProject(); toast('✓ ' + rr.floor.L + '×' + rr.floor.W); break; }
+        case 'cladPhoto': { const rr = room(roomView); pickPhoto('gallery').then(c => { const it = { id: uid(), name: t('cladding') + ' ' + ((S.library.cladding || []).length + 1), L: rr.cladding.panelW, W: rr.cladding.panelL, price: rr.cladding.price || 0, color: avgColor(c), photo: thumb(c, 384) }; S.library.cladding.push(it); LS.set('settings', S); commit(() => { rr.cladding.libId = it.id; }); }).catch(e => { if (!/cancel/i.test(String(e && e.message))) toast(t('photoErr')); }); break; }
+        case 'drawProfile': drawProfileSheet(room(roomView)); break;
         case 'editFurn': { const rr = room(roomView); furnSheet(rr, rr.furniture.find(f => f.id === a.dataset.f)); break; }
         case 'rotFurn': { const rr = room(roomView); commit(() => { const f = rr.furniture.find(f => f.id === a.dataset.f); f.rot = ((f.rot || 0) + 90) % 360; }); break; }
         case 'delFurn': { const rr = room(roomView); commit(() => { rr.furniture = rr.furniture.filter(f => f.id !== a.dataset.f); }); break; }
@@ -1365,8 +1604,19 @@
       return;
     }
     const card = e.target.closest('[data-room]'); if (card) { roomView = card.dataset.room; renderRooms(); window.scrollTo(0, 0); return; }
+    const rv = roomView && room(roomView);
+    if (rv) {
+      const fp = e.target.closest('[data-fpat]'); if (fp) { commit(() => { rv.floor.pattern = fp.dataset.fpat; rv.floor.photo = ''; rv.floorTile = ''; }); return; }
+      const cw = e.target.closest('[data-clw]'); if (cw) { commit(() => { if (cw.dataset.clw === 'all') { const allOn = rv.cladding.walls.every(Boolean); rv.cladding.walls = rv.cladding.walls.map(() => !allOn); } else rv.cladding.walls[+cw.dataset.clw] = !rv.cladding.walls[+cw.dataset.clw]; }); return; }
+      const cp = e.target.closest('[data-clpat]'); if (cp) { commit(() => { rv.cladding.pattern = cp.dataset.clpat; rv.cladding.libId = ''; }); return; }
+      const cb = e.target.closest('[data-cllib]'); if (cb) { commit(() => { rv.cladding.libId = cb.dataset.cllib; const it = S.library.cladding.find(x => x.id === cb.dataset.cllib); if (it && it.price) rv.cladding.price = it.price; }); return; }
+      const cd = e.target.closest('[data-cdes]'); if (cd) { commit(() => { rv.ceiling.design = cd.dataset.cdes; if (cd.dataset.cdes !== 'none' && rv.lights.strip.on) rv.lights.strip.offset = rv.ceiling.width; }); return; }
+      const lc = e.target.closest('[data-lc]'); if (lc) { const [w, v] = lc.dataset.lc.split('|'); commit(() => { rv.lights[w].color = v; }); return; }
+      const pf = e.target.closest('[data-prof]'); if (pf) { commit(() => { rv.lights.strip.profile = pf.dataset.prof; }); if (pf.dataset.prof === 'custom' && !(rv.lights.strip.custom || []).length) drawProfileSheet(rv); return; }
+    }
     const pt = e.target.closest('[data-paint]'); if (pt && roomView) { const rr = room(roomView); commit(() => { rr.wallColor = pt.dataset.paint; }); return; }
     const rsg = e.target.closest('[data-rseg] button'); if (rsg && roomView) { const rr = room(roomView); commit(() => setPath(rr, rsg.parentElement.dataset.rseg, rsg.dataset.v)); return; }
+    const v3m = e.target.closest('[data-v3m]'); if (v3m) { v3Mode = v3m.dataset.v3m; render3D(); return; }
     const v3 = e.target.closest('[data-v3]'); if (v3) { P.v3[v3.dataset.v3] = !P.v3[v3.dataset.v3]; saveProject(); render3D(); return; }
     const rs = e.target.closest('button[data-rsel]'); if (rs) { toggleSel(rs.dataset.rsel); return; }
     const rsa = e.target.closest('[data-rs]'); if (rsa) { P.rooms.forEach(r => { Q.sel(P.calc, rsa.dataset.rs, r).on = rsa.dataset.v === '1'; }); renderQty(); return; }
