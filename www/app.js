@@ -65,7 +65,7 @@
   let saveTimer = 0;
   function saveProject() {
     P.updated = Date.now();
-    const it = index.find(x => x.id === P.id); if (it) { it.name = P.name; it.updated = P.updated; } else index.unshift({ id: P.id, name: P.name, updated: P.updated });
+    const it = index.find(x => x.id === P.id); if (it) { it.name = P.name; it.updated = P.updated; it.status = P.status; it.client = P.client && P.client.name; } else index.unshift({ id: P.id, name: P.name, updated: P.updated });
     clearTimeout(saveTimer);
     saveTimer = setTimeout(() => { LS.set('p.' + P.id, P); LS.set('index', index); }, 150);
   }
@@ -75,6 +75,7 @@
   const snap = () => JSON.stringify({ rooms: P.rooms, nextLabel: P.nextLabel });
   const warnKey = () => { try { return P.rooms.map(r => r.lights && r.lights.spots && r.lights.spots.on ? r.name + ':' + window.Lights.check(r).map(w => w.code + w.key).join(',') : '').join('|'); } catch (e) { return ''; } };
   function commit(fn) {
+    if (P.locked) { toast('🔒 ' + t('lockedMsg')); renderAll(); return; }
     const w0 = warnKey(); undoStack.push(snap()); if (undoStack.length > 100) undoStack.shift(); redoStack = []; fn(); saveProject(); renderAll();
     const w1 = warnKey(); if (w1 !== w0) { const bad = P.rooms.map(r => [r, r.lights && r.lights.spots && r.lights.spots.on ? window.Lights.check(r) : []]).filter(([, w]) => w.length); if (bad.length) toast('⚠ ' + bad.map(([r, w]) => r.name + ': ' + w.length + ' ' + t('spotWarnShort')).join(' · '), 4500); }
   }
@@ -144,6 +145,7 @@
     if (tab === 'qty') renderQty();
     if (tab === 'report') renderReport();
     if (tab === 'carp') renderCarp();
+    if (window.ProUI) window.ProUI.after();
   }
   function go(tb) { tab = tb; if (tb === '3d') v3Refit = true; renderAll(); if (tb === 'plan') requestAnimationFrame(() => { resizePlan(); drawPlan(); }); }
 
@@ -236,6 +238,7 @@
       <button class="tb pri" data-a="newRoom">＋ ${t('addRoom')}</button>
       <button class="tb" data-a="startDraw">✎ ${t('draw')}</button>
       <button class="tb" data-a="scan">📷 ${t('fromPhoto')}</button>
+      <button class="tb" data-a="arScan">📡 ${t('arScanShort')}</button>
       <button class="tb" data-a="planSnap" ${P.rooms.length ? '' : 'disabled'}>📷</button>
       <button class="tb" data-a="undo" ${undoStack.length ? '' : 'disabled'}>↶</button>
       <button class="tb" data-a="redo" ${redoStack.length ? '' : 'disabled'}>↷</button>
@@ -310,6 +313,7 @@
     if (ptrs.size === 2) { const [a, b] = [...ptrs.values()]; gesture = { type: 'pinch', d: Math.hypot(a.x - b.x, a.y - b.y), m: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }, v: Object.assign({}, view) }; preview = null; drawPlan(); return; }
     if (ptrs.size > 2) return;
     const s = local(e), w = D.toW(view, s);
+    if (P.locked) { gesture = { type: 'pan', s, v: Object.assign({}, view), moved: false, tech: w }; return; } // technician mode: look, measure, no edits
     if (mode === 'draw') {
       // 1) yellow length label → edit that side
       const dh = drawHits.find(h => inBox(s, h.box));
@@ -413,6 +417,7 @@
       if (!g.moved) { if (g.k === 0 && drawPts.length >= 3) { finishDraw(); return; } segSheet(g.k); }
       else renderPlanUI();
     } else if (g.type === 'segTap') segSheet(g.seg);
+    else if (g.type === 'pan' && !g.moved && g.tech) { if (window.ProUI) window.ProUI.techTap(g.tech, view); }
     else if (g.type === 'pan' && !g.moved) { if ((sel || selOp) && mode === 'select') { sel = null; selOp = null; renderPlanUI(); } }
     else if (g.type === 'room') { if (g.moved) { pushBefore(g.before); saveProject(); } renderPlanUI(); }
     else if (g.type === 'corner') {
@@ -913,10 +918,12 @@
           const r0 = st.res;
           $('#gpB', b).innerHTML = `<div class="g2"><img class="thumb big" src="${thumb(src, 300)}">${r0 ? `<div class="pat on">${tabloSvg('custom', 150, r0)}</div>` : `<p class="bad">${t('gypNone')}</p>`}</div>
             <label class="fld"><span>${t('sensitivity')}</span><input type="range" min="0" max="1" step="0.05" id="gpS" value="${st.sens}"></label>
+            <div class="row">${S.apiKey ? `<button class="tb pri" id="gpAI">🤖 ${t('aiReadGyp')}</button>` : `<button class="tb" data-a="aiSheet">🤖 ${t('aiEnable')}</button>`}</div>
             ${r0 ? `<p class="muted small">${t('gypFound')}: 1 + ${r0.hp.length} ${t('gypHoles')}</p>` : ''}
             <label class="fld"><span>${t('designName')}</span><input id="gpN" value="${t('gypDesign')} ${gypLib().length + 1}"></label>
             <div class="row end"><button class="btn" data-close>${t('cancel')}</button><button class="btn pri" id="gpOk" ${r0 ? '' : 'disabled'}>💾 ${t('saveToLib')}</button></div>`;
           $('#gpS', b).onchange = e => { st.sens = +e.target.value; run(); draw(); };
+          const gai = $('#gpAI', b); if (gai) gai.onclick = async () => { gai.disabled = true; gai.textContent = '⏳ ' + t('aiWorking'); try { const r2 = await window.ProUI.aiGypsum(src); st.res = Object.assign({ img: null }, r2); draw(); toast('🤖 ✓'); } catch (err) { toast('🤖 ' + (err.message || err)); gai.disabled = false; gai.textContent = '🤖 ' + t('aiReadGyp'); } };
           $('#gpOk', b).onclick = () => { const g = { id: uid(), name: $('#gpN', b).value.trim() || t('gypDesign'), pts: st.res.pts, hp: st.res.hp, ar: G.r2(st.res.ar), photo: thumb(src, 200) }; gypLib().push(g); LS.set('settings', S); close(); toast('💾 ' + g.name); onSaved && onSaved(g); };
         };
         draw();
@@ -1758,7 +1765,7 @@
     $('#v3Bar').innerHTML = `<div class="seg v3seg"><button data-v3m="orbit" class="${!walk ? 'on' : ''}">🧊 ${t('outsideView')}</button><button data-v3m="walk" class="${walk ? 'on' : ''}">🚶 ${t('insideView')}</button></div>
       <select id="v3Room"><option value="">${t('house')}</option>${P.rooms.map(r => `<option value="${r.id}" ${r.id === v.roomId ? 'selected' : ''}>${esc(r.name)}</option>`).join('')}</select>
       ${['windows', 'doors', 'columns', 'ceiling', 'labels', 'furniture', 'lights'].filter(k => !(walk && (k === 'ceiling' || k === 'labels' || k === 'columns'))).map(k => `<button class="chip ${v[k] ? 'on' : ''}" data-v3="${k}">${t('show' + k[0].toUpperCase() + k.slice(1))}</button>`).join('')}
-      <button class="chip" data-a="v3snap">📷</button>`;
+      <button class="chip ${v.night ? 'on' : ''}" data-v3="night">${v.night ? '🌙' : '☀️'} ${t(v.night ? 'nightMode' : 'dayMode')}</button><button class="chip" data-a="v3snap">📷</button><button class="chip" data-a="tour">🎬 ${t('videoTour')}</button>`;
     $('#v3Hint').textContent = walk ? t('walkHint') : t('tap3d');
     $('#v3Joy').hidden = !walk;
     if (!$('#v3Zoom')) { const z = document.createElement('div'); z.id = 'v3Zoom'; z.className = 'zoomb'; z.innerHTML = '<button data-zm="1.15">＋</button><button data-zm="0.87">－</button>'; $('#v3Canvas').appendChild(z); z.addEventListener('click', e => { const b2 = e.target.closest('[data-zm]'); if (b2 && window.View3D) window.View3D.zoom(+b2.dataset.zm); }); }
@@ -2031,12 +2038,12 @@
       <div class="g2">${lenField(t('winW'), S.winW, 'id="sWW"')}${lenField(t('winH'), S.winH, 'id="sWH"')}${lenField(t('winSill'), S.winSill, 'id="sWS"')}${lenField(t('doorW'), S.doorW, 'id="sDW"')}${lenField(t('doorH'), S.doorH, 'id="sDH"')}</div>
       <h4>${t('aiSection')}</h4>
       <label class="fld"><span>${t('apiKey')}</span><input id="sKey" type="password" autocomplete="off" value="${esc(S.apiKey || '')}" placeholder="sk-ant-…"></label>
-      <div class="row"><button class="btn" id="sLib">📚 ${t('library')}</button><button class="btn pri" id="sBak">🛟 ${t('backupT')}</button></div>
+      <div class="row"><button class="btn" id="sLib">📚 ${t('library')}</button><button class="btn pri" id="sBak">🛟 ${t('backupT')}</button><button class="btn" data-a="bizSheet">🏢 ${t('bizT')}</button><button class="btn" data-a="aiSheet">🤖 ${t('aiT')}</button></div>
       <h4>${t('roomTypes')}</h4>
       <div class="chips" id="sTypes">${typesHtml()}</div>
       <div class="row"><input id="sTypeIn" class="grow" placeholder="${t('typeName')}"><button class="btn" id="sTypeAdd">＋ ${t('addType')}</button></div>
       <div class="row end"><button class="btn" data-close>${t('cancel')}</button><button class="btn pri" id="sOk">${t('save')}</button></div>
-      <p class="muted center">MHM Plan v2.5.0</p>`, (b, close) => {
+      <p class="muted center">MHM Plan v3.0.0</p>`, (b, close) => {
       let col = S.colColor; const types = clone(S.types || []);
       const setCol = c => { col = c; $('#sColC', b).value = c; $$('.swatch', b).forEach(x => x.classList.toggle('on', x.dataset.c === c)); };
       $$('.swatch', b).forEach(x => x.onclick = () => setCol(x.dataset.c));
@@ -2059,7 +2066,7 @@
     });
   }
   function projectsSheet() {
-    const list = () => index.slice().sort((a, b) => b.updated - a.updated).map(p => `<div class="proj ${p.id === P.id ? 'cur' : ''}"><button class="pname" data-p="open" data-id="${p.id}"><b>${esc(p.name)}</b><small>${new Date(p.updated).toLocaleString()}</small></button>
+    const list = () => index.slice().sort((a, b) => b.updated - a.updated).map(p => `<div class="proj ${p.id === P.id ? 'cur' : ''}"><button class="pname" data-p="open" data-id="${p.id}"><b>${esc(p.name)}</b><small>${p.status ? `<span class="stag st-${p.status}">${t('st_' + p.status)}</span> ` : ''}${p.client ? esc(p.client) + ' · ' : ''}${new Date(p.updated).toLocaleString()}</small></button>
       <button class="tb" data-p="rename" data-id="${p.id}">✎</button><button class="tb" data-p="dup" data-id="${p.id}">⧉</button><button class="tb danger" data-p="del" data-id="${p.id}">🗑</button></div>`).join('');
     sheet(t('projects'), `<div class="row"><button class="btn pri" data-p="new">＋ ${t('newProject')}</button><button class="btn" data-p="export">⬇ ${t('exportJson')}</button>
       <label class="btn">⬆ ${t('importJson')}<input type="file" accept=".json,.mhmplan,application/json" id="impF" hidden></label><button class="btn pri" id="bakB">🛟 ${t('backupT')}</button></div><div id="plist">${list()}</div>`, (b, close) => {
@@ -2167,6 +2174,7 @@
         case 'carpToRoom': carpToRoom(designs().find(x => x.id === carpView)); break;
         case 'sharePdf': if (lastPdf) shareFile(lastPdf.blob, lastPdf.name, lastPdf.mime || 'application/pdf').catch(err => toast(String(err.message || err))); break;
         case 'savePdf': if (lastPdf) saveFile(lastPdf.blob, lastPdf.name); break;
+        default: if (window.ProUI) window.ProUI.action(act, a, e);
       }
       return;
     }
@@ -2254,6 +2262,10 @@
   });
 
   // ---------------- boot ----------------
+  // internals for the pro module (quotes, site tools, variants, photos…)
+  window.AppCtx = { get tab() { return tab; }, get P() { return P; }, get S() { return S; }, get roomView() { return roomView; }, get sel() { return sel; }, get index() { return index; }, get ceilView() { return ceilView; },
+    t, $, $$, esc, uid, clone, sheet, toast, commit, room, ensureRoom, renderAll, saveProject, LS, lenField, numField, parse, showVal, fmtL, go, typeLabel, saveOrShare, shareFile, saveFile, pickPhoto, thumb, avgColor, stamp, migrate, loadProject, orderedOpenings, codesFor, Q, D, G, isNative,
+    undo: () => undo(), redo: () => redo(), canUndo: () => undoStack.length > 0, canRedo: () => redoStack.length > 0, newRoomFromCorners: corners => roomForm(null, { corners }) };
   window.App = { customVeneers: () => (S.library.veneers || []), orderedOpenings, codesFor, typeLabel, clampFurnId: (fid, x, y) => { for (const r of P.rooms) { const f = (r.furniture || []).find(q => q.id === fid); if (f) return clampFurn(r, f, x, y); } return { x, y }; }, _dbg: () => ({ drawHits, hits, view, drawPts }) };
   function boot() {
     setTimeout(() => { if (isNative && S.autoBackup !== false && Date.now() - (S.lastAutoBackup || 0) > 86400000) autoBackup(false); }, 4000);

@@ -6,8 +6,8 @@
   const PW = 1240, PH = 1754, M = 70; // A4 @150dpi
   const FONT = 'system-ui, -apple-system, "Segoe UI", Tahoma, Arial, sans-serif';
 
-  function Doc(rtl, title) {
-    this.rtl = rtl; this.title = title; this.pages = []; this.newPage();
+  function Doc(rtl, title, brand) {
+    this.rtl = rtl; this.title = title; this.brand = brand; this.pages = []; this.newPage();
   }
   Doc.prototype.newPage = function () {
     const c = document.createElement('canvas'); c.width = PW; c.height = PH;
@@ -17,7 +17,7 @@
     ctx.fillStyle = '#0f766e'; ctx.fillRect(0, 0, PW, 8);
     ctx.font = '600 18px ' + FONT; ctx.fillStyle = '#64748b'; ctx.textBaseline = 'middle';
     ctx.textAlign = this.rtl ? 'right' : 'left'; ctx.fillText(this.title, this.rtl ? PW - M : M, 36);
-    ctx.textAlign = this.rtl ? 'left' : 'right'; ctx.fillText('MHM Plan', this.rtl ? M : PW - M, 36);
+    ctx.textAlign = this.rtl ? 'left' : 'right'; ctx.fillText(this.brand || 'MHM Plan', this.rtl ? M : PW - M, 36);
     this.pages.push(c); this.ctx = ctx; this.y = 80;
   };
   Doc.prototype.ensure = function (h) { if (this.y + h > PH - 70) this.newPage(); };
@@ -94,6 +94,7 @@
   };
   Doc.prototype.finish = function (t) {
     const n = this.pages.length;
+    if (this.footerText) this.pages.forEach(c => { const x = c.getContext('2d'); x.font = '15px ' + FONT; x.fillStyle = '#64748b'; x.textAlign = this.rtl ? 'right' : 'left'; x.textBaseline = 'middle'; x.fillText(this.footerText, this.rtl ? PW - M : M, PH - 30); });
     this.pages.forEach((c, i) => { const ctx = c.getContext('2d'); ctx.font = '16px ' + FONT; ctx.fillStyle = '#94a3b8'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(t('page') + ' ' + (i + 1) + ' / ' + n, PW / 2, PH - 34); });
   };
 
@@ -109,6 +110,125 @@
 
   let CUR = {}, T = k => k;
   const lcName = c => (c && c[0] === '#') ? c : T(c + 'Light');
+
+  // ======== price quote ========
+  const fmtM = (v, S) => G.fmtNum(v, 2) + ' ' + (S.currency || 'JOD');
+  async function letterhead(doc, b, title, sub) {
+    const c = doc.ctx; let logoW = 0;
+    if (b.logo) { try { const im = await loadImg(b.logo), h = 120, w = Math.min(260, im.width * h / im.height); c.drawImage(im, doc.rtl ? M : PW - M - w, 70, w, h); logoW = w; } catch (e) { /* */ } }
+    c.textBaseline = 'top'; c.textAlign = doc.rtl ? 'right' : 'left'; const x = doc.rtl ? PW - M : M;
+    c.fillStyle = '#0f766e'; c.font = 'bold 40px ' + FONT; c.fillText(b.name || 'MHM Plan', x, 74);
+    c.fillStyle = '#334155'; c.font = '20px ' + FONT;
+    const info = [b.owner, [b.phone, b.phone2].filter(Boolean).join(' · '), b.email, b.address].filter(Boolean);
+    info.forEach((ln, i) => c.fillText(ln, x, 128 + i * 28));
+    doc.y = Math.max(200, 132 + info.length * 28);
+    c.fillStyle = '#0f766e'; c.fillRect(M, doc.y, PW - 2 * M, 4); doc.y += 24;
+    doc.text(title, { size: 38, bold: true, color: '#0f172a', center: true });
+    if (sub) doc.text(sub, { size: 20, color: '#64748b', center: true, after: 8 });
+    void logoW;
+  }
+  async function buildQuote(P, ctx) {
+    const { S, t, biz: b, rows, tot } = ctx, q = P.quote, rtl = S.lang === 'ar'; CUR = S; T = t;
+    const doc = new Doc(rtl, t('quoteT') + ' #' + q.no + (P.client.name ? ' — ' + P.client.name : ''), b.name || 'MHM Plan');
+    await letterhead(doc, b, t('quoteT'), '#' + q.no + ' · ' + t('date') + ': ' + q.date + (q.validity ? ' · ' + t('validFor') + ' ' + q.validity + ' ' + t('daysW') : ''));
+    doc.stats([[t('clientName'), P.client.name || '—'], [t('phone'), P.client.phone || '—'], [t('projectW'), P.name || '—']]);
+    if (P.client.address) doc.text('📍 ' + P.client.address, { size: 20, color: '#334155' });
+    if (q.show.rooms) {
+      doc.heading(t('roomsScope'), 2);
+      doc.table([{ label: t('roomName'), w: 3 }, { label: t('roomType'), w: 2.4 }, { label: t('net') + ' m²', w: 1.6, num: 1 }, { label: t('height'), w: 1.6, num: 1 }],
+        P.rooms.map(r => [r.name, ctx.typeLabel ? ctx.typeLabel(r.type) : r.type, G.fmtNum(Q.roomSummary(r).net), G.fmtNum(r.height) + ' cm']), { size: 18 });
+    }
+    doc.heading(t('quoteItems'), 2);
+    const secName = sc => sc === 'custom' ? t('customItems') : t(sc);
+    const trows = []; let n = 0, lastSec = null;
+    rows.forEach(r => { if (r.sec !== lastSec) { trows.push({ sec: secName(r.sec) }); lastSec = r.sec; } trows.push([String(++n), r.desc, G.fmtNum(r.qty, 2), r.unit, r.price ? G.fmtNum(r.price, 2) : '—', r.total ? G.fmtNum(r.total, 2) : '—']); });
+    doc.table([{ label: '#', w: 0.6, num: 1 }, { label: t('item'), w: 4.2 }, { label: t('qty'), w: 1.3, num: 1 }, { label: t('unit'), w: 1.2, num: 1 }, { label: t('unitPrice'), w: 1.5, num: 1 }, { label: t('total') + ' (' + S.currency + ')', w: 1.7, num: 1 }], trows, { size: 18 });
+    const sums = [[t('subtotal'), fmtM(tot.sub, S)]];
+    if (tot.disc) sums.push([t('discount') + (q.discType === '%' ? ' ' + q.discount + '%' : ''), '− ' + fmtM(tot.disc, S)]);
+    if (tot.vat) sums.push([t('vat') + ' ' + q.vat + '%', fmtM(tot.vat, S)]);
+    doc.ensure(80 * sums.length + 120);
+    doc.table([{ label: '', w: 4 }, { label: '', w: 2.4, num: 1 }], sums, { size: 20 });
+    doc.table([{ label: t('grandTotal'), w: 4 }, { label: fmtM(tot.total, S), w: 2.4, num: 1 }], [], { size: 24 });
+    if (q.duration) doc.text('⏱ ' + t('duration') + ': ' + q.duration, { size: 20 });
+    if (q.payment) { doc.heading(t('paymentTerms'), 3); doc.text(q.payment, { size: 19 }); }
+    if (q.notes) { doc.heading(t('notes'), 3); doc.text(q.notes, { size: 19 }); }
+    if (q.show.terms && b.terms) { doc.heading(t('defTerms'), 3); String(b.terms).split('\n').filter(Boolean).forEach(l => doc.text('• ' + l, { size: 17, color: '#334155' })); }
+    if (q.show.bank && b.bank) { doc.heading(t('bankInfo'), 3); String(b.bank).split('\n').forEach(l => doc.text(l, { size: 18 })); }
+    if (q.show.signature) {
+      doc.ensure(260); doc.y += 30; const c = doc.ctx, half = (PW - 2 * M) / 2;
+      c.font = 'bold 20px ' + FONT; c.fillStyle = '#0f172a'; c.textBaseline = 'top'; c.textAlign = 'center';
+      const xA = doc.rtl ? PW - M - half / 2 : M + half / 2, xB = doc.rtl ? M + half / 2 : PW - M - half / 2;
+      c.fillText(b.name || t('contractor'), xA, doc.y); c.fillText(t('clientSig'), xB, doc.y);
+      if (b.stamp) { try { const im = await loadImg(b.stamp), h = 150, w = im.width * h / im.height; c.drawImage(im, xA - w / 2, doc.y + 34, w, h); } catch (e) { /* */ } }
+      c.strokeStyle = '#94a3b8'; c.beginPath(); c.moveTo(xA - 160, doc.y + 200); c.lineTo(xA + 160, doc.y + 200); c.moveTo(xB - 160, doc.y + 200); c.lineTo(xB + 160, doc.y + 200); c.stroke();
+      doc.y += 230;
+    }
+    const o3 = { walls: true, windows: true, doors: true, columns: false, labels: false, ceiling: false, lib: S.library, calc: P.calc, furniture: true, lightsOn: true };
+    if (q.show.plan && P.rooms.length) { doc.newPage(); doc.heading(t('optHouse'), 2); doc.image(planCanvas(P.rooms, 1100, 900, S.unit, t), 1100, 900); }
+    if (q.show.images && root.View3D && root.View3D.renderViews && P.rooms.length) {
+      doc.newPage(); doc.heading(t('roomViews'), 2);
+      const imgs = [], caps = [];
+      for (const r of P.rooms) { const [a, b2] = root.View3D.renderViews([r], o3, 900, 640, [{ kind: 'out', az: 30 }, { kind: 'in', wall: 0 }]); imgs.push(await loadImg(a), await loadImg(b2)); caps.push(r.name, r.name + ' — ' + t('inside')); }
+      doc.imageGrid(imgs, caps, 2);
+    }
+    if (q.show.photos) await photoPages(doc, P.rooms, t);
+    if (b.footer) doc.footerText = b.footer;
+    doc.finish(t);
+    return output(doc, ctx.format, t('quoteT') + ' #' + q.no, rtl);
+  }
+  async function photoPages(doc, rooms, t) {
+    const all = rooms.filter(r => (r.photos || []).length); if (!all.length) return;
+    doc.newPage(); doc.heading('📸 ' + t('sitePhotos'), 2);
+    for (const r of all) { doc.heading(r.name, 3); const imgs = [], caps = []; for (const p of r.photos) { imgs.push(await loadImg(p.src)); caps.push(t('ph_' + p.tag) + (p.cap ? ' — ' + p.cap : '') + (p.date ? ' · ' + p.date : '')); } doc.imageGrid(imgs, caps, 2); }
+  }
+  // payments statement for the client
+  async function buildStatement(P, ctx) {
+    const { S, t, biz: b, contract, paid } = ctx, rtl = S.lang === 'ar'; CUR = S; T = t;
+    const doc = new Doc(rtl, t('payStatement') + ' — ' + (P.client.name || P.name), b.name || 'MHM Plan');
+    await letterhead(doc, b, t('payStatement'), t('date') + ': ' + new Date().toISOString().slice(0, 10));
+    doc.stats([[t('clientName'), P.client.name || '—'], [t('projectW'), P.name || '—'], [t('projStatus'), t('st_' + (P.status || 'quote'))]]);
+    doc.table([{ label: '#', w: 0.6, num: 1 }, { label: t('date'), w: 2 }, { label: t('notes'), w: 4 }, { label: t('amount') + ' (' + S.currency + ')', w: 2, num: 1 }],
+      (P.payments || []).map((p, i) => [String(i + 1), p.date, p.note || '', G.fmtNum(+p.amount, 2)]), { size: 19 });
+    doc.stats([[t('contractAmt'), fmtM(contract, S)], [t('paidAmt'), fmtM(paid, S)], [t('remainAmt'), fmtM(contract - paid, S)]]);
+    doc.finish(t);
+    return output(doc, ctx.format, t('payStatement'), rtl);
+  }
+  // site-tool pages for one room (boards / metal / circuits)
+  function proPages(doc, r, o, t) {
+    const Pro = root.Pro; if (!Pro) return;
+    const po = Object.assign({ L: 240, W: 120, dir: 0, stagger: true, waste: 5, mainGap: 120, furGap: 40, hangGap: 120, bar: 300, screwsPerBoard: 25, spotW: 7, hiddenWm: 14.4, profWm: 10, driverW: 100, maxSpots: 12 }, r.pro || {});
+    const b = Pro.boards(r, po);
+    const cv = fn => { const c = document.createElement('canvas'); c.width = 1100; c.height = 820; fn(c.getContext('2d'), 1100, 820); return c; };
+    if (o.tBoards) {
+      doc.newPage(); doc.heading('🧩 ' + t('tt_boards') + ' — ' + r.name, 2);
+      doc.stats([[t('fullBoards'), String(b.full)], [t('cutBoards'), String(b.cutSheets)], [t('totalBoards'), String(b.total) + ' (' + po.L + '×' + po.W + ')']]);
+      doc.image(cv((c, w, h) => Pro.drawBoards(c, w, h, r, b, 1.5)), 1100, 820);
+      doc.table([{ label: '#', w: 0.8, num: 1 }, { label: t('rowCol'), w: 1.4, num: 1 }, { label: 'cm', w: 2, num: 1 }, { label: '', w: 2.6 }], b.pieces.map(p => [String(p.no), p.row + '/' + p.col, p.full ? po.L + '×' + po.W : Math.round(p.len) + '×' + Math.round(p.wid), p.full ? t('fullBoard') : p.notRect ? t('shapedCut') : t('straightCut')]), { size: 16 });
+      if (b.strips.length) doc.text(t('stripsInfo') + ': ' + b.strips.map(s => Math.round(s.len) + '×' + Math.round(s.h)).join(' · ') + ' cm', { size: 17, color: '#475569' });
+    }
+    if (o.tMetal) {
+      const m = Pro.metal(r, Object.assign({}, po, { boards: b.total }));
+      doc.newPage(); doc.heading('🔩 ' + t('tt_metal') + ' — ' + r.name, 2);
+      doc.image(cv((c, w, h) => Pro.drawMetal(c, w, h, r, m, 1.5)), 1100, 820);
+      doc.text(t('metalLegend'), { size: 17, color: '#475569' });
+      doc.table([{ label: t('item'), w: 3 }, { label: t('length'), w: 1.6, num: 1 }, { label: t('qty'), w: 1.6, num: 1 }], m.lines.map(l => [t(l.key) + (l.gap ? ' (' + l.gap + ' cm)' : ''), l.len != null ? G.fmtNum(l.len / 100, 1) + ' m' : '', l.bars != null ? l.bars + ' ' + t('barsW') : String(l.count)]), { size: 18 });
+    }
+    if (o.tElec) {
+      const e = Pro.electric(r, po);
+      doc.newPage(); doc.heading('⚡ ' + t('tt_elec') + ' — ' + r.name, 2);
+      doc.image(cv((c, w, h) => Pro.drawElectric(c, w, h, r, e, 1.5)), 1100, 820);
+      doc.text(t('elecLegend'), { size: 17, color: '#475569' });
+      doc.table([{ label: t('circuit'), w: 2 }, { label: t('load'), w: 1.3, num: 1 }, { label: t('details'), w: 4.5, num: 1 }], e.circuits.map(c => [t(c.key) + (c.n ? ' ' + c.n : ''), G.fmtNum(c.watts, 0) + ' W', c.chain ? c.items + ' · ' + t('cableLen') + ' ≈ ' + G.fmtNum(c.cable / 100 * 1.15, 1) + ' m · ' + c.codes : G.fmtNum(c.meters, 1) + ' m · ' + t('driversN') + ' ' + c.drivers + '×' + po.driverW + 'W']), { size: 17 });
+      doc.stats([[t('totalLoad'), G.fmtNum(e.watts, 0) + ' W'], [t('current'), G.fmtNum(e.amps, 2) + ' A'], [t('driversN'), String(e.drivers)]]);
+    }
+  }
+  async function variantPages(doc, r, t, o3) {
+    if (!(r.variants || []).length || !root.View3D || !root.View3D.renderViews) return;
+    doc.newPage(); doc.heading('🎭 ' + t('variants') + ' — ' + r.name, 2);
+    const imgs = [], caps = [];
+    for (const v of [{ name: t('currentDesign'), data: null }].concat(r.variants)) { const rr = Object.assign(JSON.parse(JSON.stringify(r)), v.data ? JSON.parse(JSON.stringify(v.data)) : {}); const [a] = root.View3D.renderViews([rr], o3, 900, 640, [{ kind: 'in', wall: 0 }]); imgs.push(await loadImg(a)); caps.push(v.name); }
+    doc.imageGrid(imgs, caps, 2);
+  }
   // ======== technician sheet: everything needed to build the room on site ========
   Doc.prototype.imageGrid = function (imgs, caps, cols) {
     cols = cols || 2; const gap = 16, W = (PW - 2 * M - gap * (cols - 1)) / cols;
@@ -303,6 +423,8 @@
       if (o.roomPlans) doc.image(planCanvas([r], 1000, 700, unit, t), 1000, 700);
       if (o.room3d && has3d) { const img = await loadImg(root.View3D.render([imgRoom(r)], o3, 1000, 640)); doc.image(img, 1000, 640); }
       if (has3d || o.tLight) await techRoom(doc, r, o, ctx, o3, imgRoom(r));
+      proPages(doc, r, o, t);
+      if (o.variants && has3d) await variantPages(doc, r, t, o3);
       // walls table
       const W = G.walls(r);
       doc.table([{ label: t('wall'), w: 1.4 }, { label: t('length'), w: 2, num: 1 }, { label: t('angle'), w: 2, num: 1 }, { label: 'm² ' + t('gross').split(' ')[0], w: 2, num: 1 }, { label: t('openings') + ' m²', w: 2, num: 1 }, { label: t('net') + ' m²', w: 2, num: 1 }],
@@ -349,6 +471,7 @@
       if (info.tiles && info.tiles.per.length) doc.text(t('tiles') + ': ' + info.tiles.per.map(p => p.room + ' ' + G.fmtNum(p.area) + ' m²').join(' • '), { size: 18, color: '#475569' });
     }
 
+    if (o.photos) await photoPages(doc, rooms, t);
     doc.finish(t);
     return output(doc, ctx.format, P.name || t('reportTitle'), rtl);
   }
@@ -434,5 +557,5 @@ ${pages}</body></html>`;
     doc.finish(t);
     return output(doc, ctx.format, title + ' — ' + t('forCarpenter'), rtl);
   }
-  root.Report = { build, buildCarpenter };
+  root.Report = { build, buildCarpenter, buildQuote, buildStatement };
 })(window);

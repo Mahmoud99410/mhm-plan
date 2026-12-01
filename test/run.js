@@ -98,3 +98,14 @@ assert.strictEqual(CP.parts(wd).filter(p => p.door === 'hinged').length, 4, '4 d
 const hw = CP.hardware(wd); assert.ok(hw.find(h => h[0] === 'hinges')[2] >= 16, 'hinges');
 wd.doorType = 'sliding'; assert.strictEqual(CP.parts(wd).filter(p => p.door === 'sliding').length, 2, 'sliding');
 console.log('carpentry tests passed');
+// ---- site tools ----
+{
+  const Pro = require('../www/pro.js'), Lt2 = require('../www/lights.js');
+  const r = { corners: G.rectCorners(480, 360), labels: ['A', 'B', 'C', 'D'], height: 300, lights: Lt2.defaults(), ceiling: { design: 'none' }, openings: [], sockets: [] };
+  const b = Pro.boards(r, { L: 240, W: 120, stagger: false, waste: 0 });
+  eq(b.full, 6, 'boards: 480x360 = 6 full boards'); eq(b.pieces.length, 6, 'no cuts'); eq(b.total, 6, 'sheets');
+  const b2 = Pro.boards(r, { L: 240, W: 120, stagger: true, waste: 0 }); assert.ok(b2.total >= 6 && b2.total <= 8, 'staggered sheets');
+  const m = Pro.metal(r, { boards: 6 }); assert.ok(m.lines.find(l => l.key === 'mtAngle').len === 1680, 'wall angle = perimeter');
+  r.lights.spots.on = true; r.lights.spots.count = 6; const e = Pro.electric(r); eq(e.circuits[0].items, 6, 'one spot circuit'); eq(e.watts, 42, '6 x 7W');
+  console.log('site tools tests passed');
+}

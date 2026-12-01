@@ -571,6 +571,14 @@ const View3D = {
   },
   findFurn(id) { for (const r of this.rooms) for (const f of r.furniture || []) if (f.id === id) return f; return null; },
   step() {
+    if (this.tourS) { // recorded walk-through: look all around the room, glide toward its middle, glance at the ceiling
+      const T = this.tourS, p = Math.min(1, (performance.now() - T.t0) / T.ms), e = p < 0.5 ? 2 * p * p : 1 - Math.pow(-2 * p + 2, 2) / 2;
+      this.walk.yaw = T.yaw0 + e * Math.PI * 2; this.walk.pitch = -0.08 + 0.42 * Math.sin(Math.PI * Math.min(1, p * 1.25)) * (p > 0.55 && p < 0.8 ? 1 : 0.35);
+      this.camera.position.x = T.x0 + (T.cx - T.x0) * Math.min(1, e * 1.6) * 0.55; this.camera.position.z = T.z0 + (T.cz - T.z0) * Math.min(1, e * 1.6) * 0.55;
+      this.camera.rotation.set(this.walk.pitch, this.walk.yaw, 0, 'YXZ');
+      if (p >= 1) { const f = T.done; this.tourS = null; f(); }
+      return;
+    }
     if (this.mode !== 'walk') { this.controls.update(); return; }
     const w = this.walk, k = this.keys || {};
     const fx = w.move.y + (k.w || k.arrowup ? 1 : 0) - (k.s || k.arrowdown ? 1 : 0), sx = w.move.x + (k.d || k.arrowright ? 1 : 0) - (k.a || k.arrowleft ? 1 : 0);
@@ -596,8 +604,9 @@ const View3D = {
     this.root = new THREE.Group(); this.root.add(buildRooms(this.rooms, o, () => this.rebuild(false)).grp); this.root.scale.setScalar(0.01); this.scene.add(this.root);
     const wr = walk && ((this.walk.room && this.rooms.find(x => x.id === this.walk.room)) || this.rooms[0]);
     const sky = walk && wr && wr.outdoor;
-    this.scene.background = new THREE.Color(sky ? '#9fcbf0' : walk ? '#0b1020' : '#0f172a');
-    this.grid.visible = !walk; this.sun.intensity = sky ? 1.6 : walk ? 0.0 : 1.2; this.hemi.intensity = sky ? 0.9 : walk ? 0.35 : 0.6; this.scene.environmentIntensity = sky ? 0.5 : walk ? 0.25 : 0.35;
+    const night = !!o.night && !sky; // night: only the room's own lights; day: daylight fills the room
+    this.scene.background = new THREE.Color(sky ? '#9fcbf0' : night ? '#04060c' : walk ? '#cfe0f0' : '#0f172a');
+    this.grid.visible = !walk; this.sun.intensity = sky ? 1.6 : night ? 0 : walk ? 0.5 : 1.2; this.hemi.intensity = sky ? 0.9 : night ? 0.07 : walk ? 0.6 : 0.6; this.scene.environmentIntensity = sky ? 0.5 : night ? 0.06 : walk ? 0.4 : 0.35;
     if (refit) this.frame();
   },
   frame() {
@@ -623,6 +632,27 @@ const View3D = {
   },
   setMode(m, roomId) { this.mode = m; this.walk.room = roomId || null; this.controls.enabled = m === 'orbit'; this.rebuild(true); },
   setMove(x, y) { this.walk.move.x = x; this.walk.move.y = y; },
+  // record a walk-through video of the current room (mp4 when the device can, otherwise webm)
+  recordTour(o) {
+    return new Promise((resolve, reject) => {
+      const c = this.renderer.domElement; if (!c.captureStream) return reject(new Error('captureStream'));
+      const types = ['video/mp4;codecs=avc1', 'video/mp4', 'video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm'];
+      const type = types.find(x => window.MediaRecorder.isTypeSupported(x)) || '';
+      const prev = { mode: this.mode, enabled: this.controls.enabled, pos: this.camera.position.clone(), yaw: this.walk.yaw, pitch: this.walk.pitch };
+      if (this.mode !== 'walk') { this.mode = 'walk'; this.controls.enabled = false; this.rebuild(true); } else this.frame();
+      const r = (this.walk.room && this.rooms.find(x => x.id === this.walk.room)) || this.rooms[0]; if (!r) return reject(new Error('no room'));
+      const cc = G.centroid(r.corners), chunks = [];
+      const rec = new MediaRecorder(c.captureStream(30), type ? { mimeType: type, videoBitsPerSecond: 8e6 } : {});
+      rec.ondataavailable = e => { if (e.data && e.data.size) chunks.push(e.data); };
+      rec.onstop = () => {
+        if (prev.mode !== 'walk') { this.mode = prev.mode; this.controls.enabled = prev.enabled; this.rebuild(false); this.camera.position.copy(prev.pos); this.controls.update(); }
+        else { this.walk.yaw = prev.yaw; this.walk.pitch = prev.pitch; }
+        resolve(new Blob(chunks, { type: (type || 'video/webm').split(';')[0] }));
+      };
+      rec.start(250);
+      this.tourS = { t0: performance.now(), ms: ((o && o.seconds) || 14) * 1000, yaw0: this.walk.yaw, x0: this.camera.position.x, z0: this.camera.position.z, cx: cc.x / 100, cz: -cc.y / 100, done: () => setTimeout(() => rec.stop(), 300) };
+    });
+  },
   snapshotView() { return this.renderer.domElement.toDataURL('image/jpeg', 0.92); },
   renderDesign(design, w, h, o) {
     const r = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true }); r.setSize(w, h, false);
