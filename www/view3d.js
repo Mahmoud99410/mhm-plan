@@ -627,6 +627,49 @@ const View3D = {
     r.render(scene, cam); const url = r.domElement.toDataURL('image/jpeg', 0.92);
     dispose(root); r.dispose(); if (r.forceContextLoss) r.forceContextLoss(); return url;
   },
+  // several views of the same rooms in one go: outside from 4 sides, top, inside facing each wall, ceiling
+  renderViews(rooms, o, w, h, list) {
+    const r = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true }); r.setSize(w, h, false);
+    r.outputColorSpace = THREE.SRGBColorSpace; r.toneMapping = THREE.ACESFilmicToneMapping;
+    const env = new THREE.PMREMGenerator(r).fromScene(new RoomEnvironment(), 0.04).texture;
+    const scenes = {};
+    const sceneFor = inside => {
+      const key = inside ? 'in' : 'out'; if (scenes[key]) return scenes[key];
+      const scene = new THREE.Scene(); scene.background = new THREE.Color(inside ? '#1e293b' : '#f1f5f9');
+      scene.environment = env; scene.environmentIntensity = inside ? 0.25 : 0.4;
+      scene.add(new THREE.HemisphereLight('#ffffff', '#b9a88f', inside ? 0.55 : 0.9));
+      if (!inside) { const sun = new THREE.DirectionalLight('#fff7ed', 1.4); sun.position.set(8, 14, 6); scene.add(sun); }
+      const root = new THREE.Group(); root.add(buildRooms(rooms, Object.assign({ mobile: true }, o, { ceiling: inside, labels: inside ? false : o.labels }), () => {}).grp); root.scale.setScalar(0.01); scene.add(root);
+      return (scenes[key] = { scene, root });
+    };
+    const out = [];
+    for (const v of list) {
+      const inside = v.kind === 'in' || v.kind === 'ceil', { scene, root } = sceneFor(inside);
+      const b = new THREE.Box3().setFromObject(root), c = b.getCenter(new THREE.Vector3()), sz = b.getSize(new THREE.Vector3()).length();
+      let cam;
+      if (!inside) {
+        const fov = 40; cam = new THREE.PerspectiveCamera(fov, w / h, 0.05, 500);
+        const d = v.kind === 'top' ? new THREE.Vector3(0, 1, 0.001) : new THREE.Vector3(Math.sin(v.az * Math.PI / 180), 0.75, Math.cos(v.az * Math.PI / 180)).normalize();
+        cam.position.copy(c.clone().add(d.multiplyScalar((sz * 0.55) / Math.tan(fov * Math.PI / 360) / Math.min(1, w / h)))); cam.lookAt(c);
+      } else {
+        const rm = rooms[v.room || 0], cen = G.centroid(rm.corners), H = rm.height / 100;
+        cam = new THREE.PerspectiveCamera(v.kind === 'ceil' ? 95 : 72, w / h, 0.02, 100);
+        if (v.kind === 'ceil') { cam.position.set(cen.x / 100, Math.min(1.3, H * 0.45), -cen.y / 100); cam.up.set(0, 0, -1); cam.lookAt(cen.x / 100, H, -cen.y / 100); }
+        else {
+          const ws = G.walls(rm)[v.wall], a = rm.corners[v.wall], bb = rm.corners[(v.wall + 1) % rm.corners.length], mid = { x: (a.x + bb.x) / 2, y: (a.y + bb.y) / 2 };
+          // stand on the far side of the room, looking at the middle of this wall
+          const dx = mid.x - cen.x, dy = mid.y - cen.y, L = Math.hypot(dx, dy) || 1, back = Math.min(L * 0.9, L - 40);
+          let pos = { x: mid.x - dx / L * (L + back), y: mid.y - dy / L * (L + back) };
+          if (!G.pointInPoly(pos, rm.corners)) pos = { x: cen.x - dx / L * L * 0.6, y: cen.y - dy / L * L * 0.6 };
+          if (!G.pointInPoly(pos, rm.corners)) pos = cen;
+          cam.position.set(pos.x / 100, 1.5, -pos.y / 100); cam.lookAt(mid.x / 100, Math.min(1.4, H * 0.5), -mid.y / 100); void ws;
+        }
+      }
+      r.render(scene, cam); out.push(r.domElement.toDataURL('image/jpeg', 0.88));
+    }
+    Object.values(scenes).forEach(x => dispose(x.root)); r.dispose(); if (r.forceContextLoss) r.forceContextLoss();
+    return out;
+  },
   render(rooms, o, w, h) {
     const r = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true }); r.setSize(w, h, false);
     r.outputColorSpace = THREE.SRGBColorSpace; r.toneMapping = THREE.ACESFilmicToneMapping;

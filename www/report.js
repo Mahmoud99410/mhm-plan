@@ -109,6 +109,145 @@
 
   let CUR = {}, T = k => k;
   const lcName = c => (c && c[0] === '#') ? c : T(c + 'Light');
+  // ======== technician sheet: everything needed to build the room on site ========
+  Doc.prototype.imageGrid = function (imgs, caps, cols) {
+    cols = cols || 2; const gap = 16, W = (PW - 2 * M - gap * (cols - 1)) / cols;
+    for (let i = 0; i < imgs.length; i += cols) {
+      const row = imgs.slice(i, i + cols), H = Math.max(...row.map(im => W * (im.height / im.width)));
+      this.ensure(H + 44);
+      row.forEach((im, k) => {
+        const x = this.rtl ? PW - M - (k + 1) * W - k * gap : M + k * (W + gap), h = W * im.height / im.width;
+        this.ctx.drawImage(im, x, this.y, W, h); this.ctx.strokeStyle = '#cbd5e1'; this.ctx.strokeRect(x, this.y, W, h);
+        if (caps && caps[i + k]) { this.ctx.fillStyle = '#334155'; this.ctx.font = 'bold 18px ' + FONT; this.ctx.textAlign = 'center'; this.ctx.textBaseline = 'top'; this.ctx.fillText(caps[i + k], x + W / 2, this.y + h + 6); }
+      });
+      this.y += H + 40;
+    }
+  };
+  const segDist = (p, a, b) => { const dx = b.x - a.x, dy = b.y - a.y, L2 = dx * dx + dy * dy || 1; const k = Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / L2)); return Math.hypot(p.x - a.x - k * dx, p.y - a.y - k * dy); };
+  // the two nearest walls that are not parallel → "12 cm from AB · 45 cm from DA"
+  function fromWalls(r, pts) {
+    pts = Array.isArray(pts) ? pts : [pts];
+    const W = G.walls(r), n = r.corners.length;
+    const d = W.map((w, i) => ({ code: w.code, i, d: Math.min(...pts.map(p => segDist(p, r.corners[i], r.corners[(i + 1) % n]))), ang: Math.atan2(r.corners[(i + 1) % n].y - r.corners[i].y, r.corners[(i + 1) % n].x - r.corners[i].x) })).sort((a, b) => a.d - b.d);
+    const first = d[0], second = d.find(x => Math.abs(Math.sin(x.ang - first.ang)) > 0.5) || d[1];
+    return [first, second].filter(Boolean).map(x => ({ code: x.code, d: x.d }));
+  }
+  const fw = (r, p) => fromWalls(r, p).map(x => x.code + ': ' + G.fmtNum(x.d, 1)).join('  ·  ');
+  const colHex = c => (c && c[0] === '#') ? c : ((root.Lights && root.Lights.KELVIN[c]) || {}).hex || '#ffd08a';
+  const colTxt = c => (c && c[0] === '#') ? c : T(c + 'Light');
+  const ltr = s => '\u2066' + s + '\u2069';
+
+  // ceiling plan drawn to scale in the room's own frame, with dimension chains for every spot
+  function ceilingCanvas(r, w, h) {
+    const Lt = root.Lights, Cl = root.Ceil, f = Lt.frame(r), a = r.corners[0], b = r.corners[1];
+    const L = G.dist(a, b) || 1, ux = (b.x - a.x) / L, uy = (b.y - a.y) / L, vx = -uy, vy = ux;
+    const toUV = p => ({ u: (p.x - a.x) * ux + (p.y - a.y) * uy, v: (p.x - a.x) * vx + (p.y - a.y) * vy });
+    const pad = 150, s = Math.min((w - 2 * pad) / f.W, (h - 2 * pad) / f.H);
+    const ox = (w - f.W * s) / 2 - f.u0 * s, oy = (h + f.H * s) / 2 + f.v0 * s;
+    const X = p => { const q = toUV(p); return [ox + q.u * s, oy - q.v * s]; };
+    const c = document.createElement('canvas'); c.width = w; c.height = h; const x = c.getContext('2d');
+    x.fillStyle = '#fff'; x.fillRect(0, 0, w, h);
+    const poly = (pts, fill, stroke, lw, dash) => { x.beginPath(); pts.forEach((p, i) => { const [px, py] = X(p); i ? x.lineTo(px, py) : x.moveTo(px, py); }); x.closePath(); if (fill) { x.fillStyle = fill; x.fill('evenodd'); } if (stroke) { x.setLineDash(dash || []); x.strokeStyle = stroke; x.lineWidth = lw || 2; x.stroke(); x.setLineDash([]); } };
+    poly(r.corners, '#f8fafc', '#0f172a', 6);
+    // gypsum
+    let ds = null; try { ds = Cl.design(r); } catch (e) { ds = null; }
+    if (ds) for (const sl of ds.slabs) { x.beginPath(); [sl.outer].concat(sl.holes || []).forEach(pp => pp.forEach((p, i) => { const [px, py] = X(p); i ? x.lineTo(px, py) : x.moveTo(px, py); })); x.closePath(); x.fillStyle = sl.tablo ? 'rgba(148,163,184,.35)' : 'rgba(203,213,225,.55)'; x.fill('evenodd'); x.strokeStyle = '#64748b'; x.lineWidth = 2; x.stroke(); }
+    // LED
+    for (const cv of Cl.coves(r, ds || undefined)) { x.save(); x.strokeStyle = colHex(cv.color || r.lights.strip.color); x.shadowColor = x.strokeStyle; x.shadowBlur = 10; x.lineWidth = 6; x.beginPath(); cv.line.forEach((p, i) => { const [px, py] = X(p); i ? x.lineTo(px, py) : x.moveTo(px, py); }); if (cv.closed !== false) x.closePath(); x.stroke(); x.restore(); x.strokeStyle = '#92400e'; x.lineWidth = 1.5; x.stroke(); }
+    // walls & corners
+    const W = G.walls(r), n = r.corners.length;
+    x.font = 'bold 22px ' + FONT; x.textAlign = 'center'; x.textBaseline = 'middle';
+    W.forEach((wl, i) => { const p = r.corners[i], q = r.corners[(i + 1) % n], [px, py] = X({ x: (p.x + q.x) / 2, y: (p.y + q.y) / 2 }), [cx, cy] = X(G.centroid(r.corners)); const k = 26 / Math.hypot(px - cx, py - cy), tx = px - (px - cx) * k, ty = py - (py - cy) * k, lb = wl.code + ' ' + G.fmtNum(wl.length), tw = x.measureText(lb).width; x.fillStyle = 'rgba(255,255,255,.85)'; x.fillRect(tx - tw / 2 - 5, ty - 14, tw + 10, 28); x.fillStyle = '#0f766e'; x.fillText(lb, tx, ty); });
+    // spots
+    const sp = Lt.allSpots(r), rS = Math.max(9, (r.lights.spots.size || 9) / 2 * s);
+    const scol = colHex(r.lights.spots.color);
+    sp.forEach(p => { const [px, py] = X(p); x.beginPath(); x.arc(px, py, rS, 0, Math.PI * 2); x.fillStyle = scol; x.fill(); x.strokeStyle = '#111827'; x.lineWidth = 2; x.stroke(); x.fillStyle = '#111827'; x.font = 'bold 15px ' + FONT; x.fillText(p.code || '', px, py - rS - 11); });
+    // dimension chains (wall → spot → spot → wall) along both room axes
+    const dimChain = (vals, horiz) => {
+      const red = '#dc2626'; x.strokeStyle = red; x.fillStyle = red; x.lineWidth = 1.5; x.font = 'bold 15px ' + FONT;
+      const base = horiz ? oy - f.v1 * s - 78 : ox + f.u1 * s + 78;
+      for (let i = 0; i < vals.length; i++) {
+        const t0 = vals[i], px = horiz ? ox + t0 * s : base, py = horiz ? base : oy - t0 * s;
+        x.beginPath(); horiz ? (x.moveTo(px, py - 8), x.lineTo(px, py + 8)) : (x.moveTo(px - 8, py), x.lineTo(px + 8, py)); x.stroke();
+        if (i) { const t1 = vals[i - 1], d = t0 - t1; const p0 = horiz ? [ox + t1 * s, base] : [base, oy - t1 * s];
+          x.beginPath(); x.moveTo(p0[0], p0[1]); x.lineTo(px, py); x.stroke();
+          x.save(); x.translate((p0[0] + px) / 2, (p0[1] + py) / 2); if (!horiz) x.rotate(-Math.PI / 2); x.fillText(G.fmtNum(d, 1), 0, -11); x.restore(); }
+      }
+      // guide lines from the chain to the spots
+      x.setLineDash([4, 5]); x.strokeStyle = 'rgba(220,38,38,.35)';
+      for (const t0 of vals.slice(1, -1)) { x.beginPath(); if (horiz) { x.moveTo(ox + t0 * s, base); x.lineTo(ox + t0 * s, oy - f.v0 * s); } else { x.moveTo(base, oy - t0 * s); x.lineTo(ox + f.u0 * s, oy - t0 * s); } x.stroke(); }
+      x.setLineDash([]);
+    };
+    const uniq = arr => arr.sort((p, q) => p - q).filter((v, i, A) => !i || v - A[i - 1] > 1);
+    if (sp.length) { const uv = sp.map(toUV); dimChain(uniq([f.u0, f.u1].concat(uv.map(q => q.u))), true); dimChain(uniq([f.v0, f.v1].concat(uv.map(q => q.v))), false); }
+    // north arrow-ish legend
+    x.textAlign = 'left'; x.fillStyle = '#475569'; x.font = '16px ' + FONT; x.fillText(T('ceilPlanLegend'), 20, h - 22);
+    return c;
+  }
+
+  async function techRoom(doc, r, o, ctx, o3) {
+    const t = ctx.t, Lt = root.Lights, Cl = root.Ceil, S = ctx.S, W = G.walls(r);
+    // ---- 3D views ----
+    const views = [], caps = [];
+    if (o.vOut) [[30, 'viewNE'], [120, 'viewSE'], [210, 'viewSW'], [300, 'viewNW']].forEach(([az, k]) => { views.push({ kind: 'out', az }); caps.push(t('outside') + ' — ' + t(k)); });
+    if (o.vTop) { views.push({ kind: 'top' }); caps.push(t('viewTop')); }
+    if (o.vIn) W.forEach((wl, i) => { views.push({ kind: 'in', wall: i }); caps.push(t('inside') + ' — ' + t('facingWall') + ' ' + wl.code); });
+    if (o.vCeil) { views.push({ kind: 'ceil' }); caps.push(t('inside') + ' — ' + t('lookUp')); }
+    if (views.length && root.View3D && root.View3D.renderViews) {
+      const urls = root.View3D.renderViews([r], Object.assign({}, o3, { furniture: true, lights: true }), 900, 640, views);
+      const imgs = []; for (const u of urls) imgs.push(await loadImg(u));
+      doc.heading('📷 ' + t('roomViews'), 2); doc.imageGrid(imgs, caps, 2);
+    }
+    // ---- paint & finishes ----
+    if (o.tPaint) {
+      doc.ensure(260); doc.heading('🎨 ' + t('finishes'), 2);
+      const sw = [{ code: r.paintCode || '—', name: t('wallPaint'), color: r.wallColor || '#f5f0e6', role: t('walls') }, { code: r.ceilCode || '—', name: t('ceilColor'), color: r.ceilColor || '#ffffff', role: t('ceiling') }];
+      doc.swatches(sw);
+      const rows = [];
+      if (r.floor) rows.push([t('floor'), (r.floor.pattern || '') + ' ' + G.fmtNum(r.floor.L) + '×' + G.fmtNum(r.floor.W) + ' cm', r.floor.color || '']);
+      const tl = r.floorTile && (S.library.tiles || []).find(q => q.id === r.floorTile); if (tl) rows.push([t('floorTile'), tl.name + ' ' + G.fmtNum(tl.L) + '×' + G.fmtNum(tl.W), tl.color || '']);
+      if (r.cladding && r.cladding.on) rows.push([t('cladding'), W.filter((_, i) => r.cladding.walls[i]).map(w => w.code).join(', ') + ' · ' + G.fmtNum(r.cladding.from) + '→' + G.fmtNum(r.cladding.to || r.height) + ' cm', r.cladding.pattern || '']);
+      if (rows.length) doc.table([{ label: t('item'), w: 2 }, { label: t('details'), w: 4, num: 1 }, { label: t('color'), w: 2, num: 1 }], rows);
+    }
+    // ---- ceiling: lights & gypsum ----
+    const sp = Lt.allSpots(r), covs = Cl ? Cl.coves(r) : [];
+    if (o.tLight && (sp.length || covs.length || (r.ceilItems || []).length || (r.ceiling && r.ceiling.design !== 'none'))) {
+      doc.newPage(); doc.heading('💡 ' + t('ceilPlan'), 2);
+      doc.text(t('ceilPlanNote'), { size: 17, color: '#64748b' });
+      doc.image(ceilingCanvas(r, 1100, 900), 1100, 900);
+      if (sp.length) {
+        const s = r.lights.spots;
+        doc.text('• ' + t('spots') + ': ' + sp.length + ' · ' + t('color') + ': ' + colTxt(s.color) + ' · ' + t('shapeL') + ': ' + t(s.shape) + ' · Ø ' + G.fmtNum(s.size) + ' cm', { size: 19, color: '#334155' });
+        const info = Lt.spots(r).info;
+        if (info && info.mode === 'grid') doc.text('• ' + t('gapBetween') + ' ' + G.fmtNum(info.gapU, 1) + ' × ' + G.fmtNum(info.gapV, 1) + ' cm · ' + t('fromWall') + ' ' + G.fmtNum(info.edgeU, 1) + ' / ' + G.fmtNum(info.edgeV, 1) + ' cm', { size: 19, color: '#334155' });
+        // gap to the nearest other spot
+        const near = p => { let m = Infinity; for (const q of sp) if (q !== p) m = Math.min(m, G.dist(p, q)); return m; };
+        doc.table([{ label: t('code'), w: 1.2 }, { label: t('fromWalls') + ' (cm)', w: 4, num: 1 }, { label: t('nearestSpot') + ' cm', w: 1.8, num: 1 }, { label: t('heightFloor'), w: 1.6, num: 1 }],
+          sp.map(p => [p.code || '', fw(r, p), isFinite(near(p)) ? G.fmtNum(near(p), 1) : '—', G.fmtNum(p.h || (Cl ? Cl.heightAt(r, p) : r.height), 1)]), { size: 17 });
+      }
+      if (covs.length) {
+        doc.table([{ label: 'LED', w: 2.2 }, { label: t('length') + ' m', w: 1.4, num: 1 }, { label: t('color'), w: 2, num: 1 }, { label: t('details'), w: 3.4, num: 1 }],
+          covs.map(cv => [cv.kind === 'line' ? t('ledLine') : cv.slot ? t('p_recessed') : t('hiddenLight'), G.fmtNum(cv.length / 100, 2), colTxt(cv.color || r.lights.strip.color), cv.slot ? t('insetGyp') + ' ' + G.fmtNum(r.lights.strip.inset || 8) + ' cm · ' + t('slotWidth') + ' ' + G.fmtNum(r.lights.strip.width || 3) : (cv.kind === 'line' ? (cv.closed ? t('closedLine') : t('openLine')) : '')]), { size: 17 });
+      }
+    }
+    if (o.tGyp && ((r.ceiling && r.ceiling.design !== 'none') || (r.ceilItems || []).length)) {
+      doc.ensure(300); doc.heading('🔲 ' + t('gypsum'), 2);
+      if (r.ceiling && r.ceiling.design !== 'none') doc.text('• ' + t('ceilDesign') + ': ' + t('cd_' + r.ceiling.design) + ' · ' + t('width') + ' ' + G.fmtNum(r.ceiling.width) + ' cm · ' + t('tabloDrop') + ' ' + G.fmtNum(r.ceiling.drop) + ' cm', { size: 19, color: '#334155' });
+      if ((r.ceilItems || []).length) doc.table([{ label: '#', w: 0.8 }, { label: t('shape'), w: 1.6, num: 1 }, { label: t('size') + ' cm', w: 1.6, num: 1 }, { label: '↓ / ' + t('tabloThick'), w: 1.4, num: 1 }, { label: t('centerFrom') + ' (cm)', w: 3.4, num: 1 }, { label: 'LED', w: 1.4, num: 1 }],
+        r.ceilItems.map((it, k) => ['T' + (k + 1), it.shape === 'custom' ? t('tb_custom') : t('tb_' + it.shape), ltr(G.fmtNum(it.w) + '×' + G.fmtNum(it.d)) + (it.rot ? ' ∠' + G.fmtNum(it.rot) + '°' : ''), G.fmtNum(it.drop) + ' / ' + G.fmtNum(it.thick), fw(r, { x: it.x, y: it.y }), it.led && it.led.on ? colTxt(it.led.color) : '—']), { size: 17 });
+    }
+    // ---- furniture & electrical ----
+    if (o.tFurn && (r.furniture || []).length) {
+      doc.ensure(240); doc.heading('🛋 ' + t('furnPositions'), 2);
+      doc.table([{ label: t('furniture'), w: 2.4 }, { label: t('size') + ' cm', w: 2, num: 1 }, { label: t('fromWalls') + ' (cm)', w: 3.6, num: 1 }, { label: t('color'), w: 1.4, num: 1 }],
+        r.furniture.map(f => [f.name || f.type, ltr(G.fmtNum(f.w) + '×' + G.fmtNum(f.d) + '×' + G.fmtNum(f.h || 0)) + (f.rot ? ' ∠' + G.fmtNum(f.rot) + '°' : ''), fw(r, D.furnCorners(f)), f.design ? (f.design.veneer || '') : (f.color || '')]), { size: 17 });
+    }
+    if (o.tSock && (r.sockets || []).length) {
+      doc.ensure(240); doc.heading('🔌 ' + t('electric'), 2);
+      doc.table([{ label: t('code'), w: 1.2 }, { label: t('kind'), w: 2.4, num: 1 }, { label: t('wall'), w: 1, num: 1 }, { label: t('fromRight'), w: 1.8, num: 1 }, { label: t('heightFloor'), w: 1.8, num: 1 }],
+        r.sockets.map(so => [so.code || '', t('el_' + so.kind), W[so.wall] ? W[so.wall].code : '', G.fmtNum(so.right, 1), G.fmtNum(so.z, 1)]), { size: 17 });
+    }
+  }
   async function build(P, ctx) {
     const { S, t, orderedOpenings, codesFor } = ctx;
     CUR = S; T = t;
@@ -154,6 +293,7 @@
       }
       if (o.roomPlans) doc.image(planCanvas([r], 1000, 700, unit, t), 1000, 700);
       if (o.room3d && has3d) { const img = await loadImg(root.View3D.render([r], o3, 1000, 640)); doc.image(img, 1000, 640); }
+      if (has3d || o.tLight) await techRoom(doc, r, o, ctx, o3);
       // walls table
       const W = G.walls(r);
       doc.table([{ label: t('wall'), w: 1.4 }, { label: t('length'), w: 2, num: 1 }, { label: t('angle'), w: 2, num: 1 }, { label: 'm² ' + t('gross').split(' ')[0], w: 2, num: 1 }, { label: t('openings') + ' m²', w: 2, num: 1 }, { label: t('net') + ' m²', w: 2, num: 1 }],

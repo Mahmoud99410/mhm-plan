@@ -35,7 +35,7 @@
     return {
       id: uid(), name: name || t('untitled'), created: Date.now(), updated: Date.now(), nextLabel: 0, rooms: [], calc: S.calcDefaults ? deepMerge(Q.defaults(), clone(S.calcDefaults)) : Q.defaults(),
       v3: { roomId: '', walls: true, windows: true, doors: true, columns: true, furniture: true, lights: true, ceiling: false, labels: true },
-      pdf: { summary: true, house: true, roomPlans: true, room3d: true, house3d: true, elev: true, allElev: false, openTable: true, qty: true, cost: true,
+      pdf: { summary: true, house: true, roomPlans: true, room3d: true, house3d: true, elev: true, allElev: false, openTable: true, qty: true, cost: true, vOut: true, vTop: false, vIn: true, vCeil: true, tPaint: true, tLight: true, tGyp: true, tFurn: true, tSock: true,
         windows: true, doors: true, columns: true, labels: true, rooms: {} },
     };
   }
@@ -641,7 +641,7 @@
     const s = Q.roomSummary(r), W = G.walls(r);
     el.innerHTML = `
       <div class="row"><button class="btn" data-a="roomsBack">‹ ${t('back')}</button><span class="grow"></span>
-        <button class="btn" data-a="room3dFrom">🧊 3D</button><button class="btn danger" data-a="delRoomFrom">🗑</button></div>
+        <button class="btn" data-a="roomPdf" data-r="${r.id}">📄 PDF</button><button class="btn" data-a="room3dFrom">🧊 3D</button><button class="btn danger" data-a="delRoomFrom">🗑</button></div>
       <div class="box">
         <label class="fld"><span>${t('roomName')}</span><input data-rf="name" value="${esc(r.name)}"></label>
         <label class="fld"><span>${t('roomType')}</span><select data-rf="type">${typeOptions(r.type)}</select></label>
@@ -1834,6 +1834,9 @@
     el.innerHTML = `<div class="box"><h3>${t('pdfOptions')}</h3>
       ${ck('summary', t('optSummary'))}${ck('house', t('optHouse'))}${ck('house3d', t('optHouse3d'))}${ck('roomPlans', t('optRoomPlans'))}${ck('room3d', t('optRoom3d'))}
       ${ck('elev', t('optElev'))}${ck('allElev', t('optAllElev'))}${ck('openTable', t('optOpenTable'))}${ck('qty', t('optQty'))}${ck('cost', t('optCost'))}
+      <h4>📷 ${t('roomViews')}</h4>${ck('vOut', t('optVOut'))}${ck('vTop', t('optVTop'))}${ck('vIn', t('optVIn'))}${ck('vCeil', t('optVCeil'))}
+      <h4>🛠 ${t('techSection')}</h4>${ck('tPaint', t('optTPaint'))}${ck('tLight', t('optTLight'))}${ck('tGyp', t('optTGyp'))}${ck('tFurn', t('optTFurn'))}${ck('tSock', t('optTSock'))}
+      <div class="row"><button class="tb" data-a="pdfAll">☑ ${t('selAll')}</button><button class="tb" data-a="pdfTech">🛠 ${t('techOnly')}</button><button class="tb" data-a="pdfNone">☐ ${t('selNone')}</button></div>
       <h4>${t('in3d')}</h4><div class="chips">${['windows', 'doors', 'columns', 'labels'].map(k => `<button class="chip ${o[k] ? 'on' : ''}" data-pdfc="${k}">${t('show' + k[0].toUpperCase() + k.slice(1))}</button>`).join('')}</div>
       <h4>${t('selectRooms')}</h4><div class="chips">${P.rooms.map(r => `<button class="chip ${o.rooms[r.id] !== false ? 'on' : ''}" data-pdfr="${r.id}">${esc(r.name)}</button>`).join('')}</div>
       <div class="row end"><button class="btn pri big" data-a="makePdf" ${P.rooms.length ? '' : 'disabled'}>📄 ${t('makePdf')}</button></div>
@@ -1895,7 +1898,7 @@
       <div class="chips" id="sTypes">${typesHtml()}</div>
       <div class="row"><input id="sTypeIn" class="grow" placeholder="${t('typeName')}"><button class="btn" id="sTypeAdd">＋ ${t('addType')}</button></div>
       <div class="row end"><button class="btn" data-close>${t('cancel')}</button><button class="btn pri" id="sOk">${t('save')}</button></div>
-      <p class="muted center">MHM Plan v2.2.0</p>`, (b, close) => {
+      <p class="muted center">MHM Plan v2.3.0</p>`, (b, close) => {
       let col = S.colColor; const types = clone(S.types || []);
       const setCol = c => { col = c; $('#sColC', b).value = c; $$('.swatch', b).forEach(x => x.classList.toggle('on', x.dataset.c === c)); };
       $$('.swatch', b).forEach(x => x.onclick = () => setCol(x.dataset.c));
@@ -2008,6 +2011,9 @@
         case 'saveCalcDef': { const c = clone(P.calc); Object.keys(c).forEach(k => { if (c[k] && c[k].sel) c[k].sel = {}; }); S.calcDefaults = c; LS.set('settings', S); toast(t('defaultsSaved')); break; }
         case 'resetCalc': if (confirm(t('resetDefaults') + '?')) { P.calc = Q.defaults(); S.calcDefaults = null; LS.set('settings', S); saveProject(); renderQty(); } break;
         case 'makePdf': makePdf(); break;
+        case 'pdfAll': case 'pdfNone': case 'pdfTech': { const on = a.dataset.a !== 'pdfNone'; const tech = ['vOut', 'vIn', 'vCeil', 'tPaint', 'tLight', 'tGyp', 'tFurn', 'tSock', 'elev', 'openTable', 'roomPlans'];
+          ['summary', 'house', 'house3d', 'roomPlans', 'room3d', 'elev', 'allElev', 'openTable', 'qty', 'cost', 'vOut', 'vTop', 'vIn', 'vCeil', 'tPaint', 'tLight', 'tGyp', 'tFurn', 'tSock'].forEach(k => { P.pdf[k] = a.dataset.a === 'pdfTech' ? tech.includes(k) : on; }); saveProject(); renderReport(); break; }
+        case 'roomPdf': { const id = a.dataset.r || roomView || sel; if (!id) break; P.rooms.forEach(x => { P.pdf.rooms[x.id] = x.id === id; }); saveProject(); go('report'); toast(t('roomPdfHint')); break; }
         case 'carpBack': carpView = null; renderCarp(); break;
         case 'carpDup': { const d = designs().find(x => x.id === carpView); const n = Object.assign(clone(d), { id: uid(), name: (d.name || t('ck_' + d.kind)) + ' (' + t('copy') + ')' }); designs().unshift(n); saveDesigns(); carpView = n.id; renderCarp(); break; }
         case 'carpDel': if (confirm(t('delete') + '?')) { S.library.designs = designs().filter(x => x.id !== carpView); saveDesigns(); carpView = null; renderCarp(); } break;
