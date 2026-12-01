@@ -228,3 +228,4 @@ canvas.pfc { width: 100%; border-radius: 10px; touch-action: none; }
 .thumb.big { width: 100%; height: auto; max-height: 180px; object-fit: contain; }
 .pat.add { border-style: dashed; font-size: 26px; }
 .carpprev [hidden] { display: none; }
+.pat.add small { font-size: 12px; } .gyc { gap: 4px; } .gyc .row { justify-content: center; }

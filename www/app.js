@@ -221,7 +221,7 @@
     $('#planTools').innerHTML = mode === 'draw' ? `
       <div class="drawbar">
         <div class="row nomg"><button class="tb" data-a="cancelDraw">✕ ${t('cancel')}</button><button class="tb" data-a="undoPt" ${drawPts.length ? '' : 'disabled'}>↶</button><button class="tb ${tapAdd ? 'on' : ''}" data-a="tapAdd">👆 ${t('tapAdd')}</button>
-          <span class="grow"></span>${drawKind === 'led' ? `<b class="ledtag">💡 ${t('ledLineDraw')}</b>` : ''}<button class="tb pri" data-a="finishDraw" ${drawPts.length >= (drawKind === 'led' ? 2 : 3) ? '' : 'disabled'}>✓ ${t('finish')}</button></div>
+          <span class="grow"></span>${drawKind === 'led' ? `<b class="ledtag">💡 ${t('ledLineDraw')}</b>` : drawKind === 'gyp' ? `<b class="ledtag">🔲 ${t('gypDraw')}</b>` : ''}<button class="tb pri" data-a="finishDraw" ${drawPts.length >= (drawKind === 'led' ? 2 : 3) ? '' : 'disabled'}>✓ ${t('finish')}</button></div>
         <div class="row nomg"><label class="fld nomg seglen"><input class="len" id="segLen" inputmode="decimal" placeholder="${t('nextLen')}"><small class="hint"></small></label>
           <div class="dpad" dir="ltr">${DIRS.map(([s, a]) => a == null ? '<span class="dc">⌖</span>' : `<button class="tb" data-dir="${a}">${s}</button>`).join('')}</div></div>
       </div>` : `
@@ -235,7 +235,7 @@
       <button class="tb ${dimsOn ? 'on' : ''}" data-a="dims">📏</button>
       <button class="tb ${lightsOn ? 'on' : ''}" data-a="lightsL">💡</button>
       <button class="tb ${ceilView ? 'on' : ''}" data-a="ceilView">⬜ ${t('ceilingViewShort')}</button>
-      ${ceilView ? `<button class="tb pri" data-a="ledDraw">✎💡 ${t('ledLineDraw')}</button>` : ''}`;
+      ${ceilView ? `<button class="tb pri" data-a="gypDraw">✎🔲 ${t('gypDraw')}</button><button class="tb" data-a="gypLib">📚 ${t('gypLib')}</button><button class="tb pri" data-a="ledDraw">✎💡 ${t('ledLineDraw')}</button>` : ''}`;
     $('#planHint').textContent = mode === 'draw' ? t('drawHint2') : t('selectHint2');
     const r = sel && room(sel);
     const so = selOp && room(selOp.roomId), sop = so && so.openings.find(o => o.id === selOp.id);
@@ -249,7 +249,7 @@
       requestAnimationFrame(() => { resizePlan(); drawPlan(); }); return;
     }
     $('#selPanel').innerHTML = r && mode === 'select' ? `<div class="selbar"><b>${esc(r.name)}</b><span>${typeLabel(r.type)} · ${G.fmtNum(G.area(r.corners) / 10000)} m² · ↕ ${fmtL(r.height)}</span>
-      <span class="grow"></span>${ceilView ? `<button class="tb pri" data-a="addTabloPlan">🔲 ${t('addTablo')}</button><button class="tb pri" data-a="ledDraw">✎💡 ${t('ledLineDraw')}</button>` : `<button class="tb pri" data-a="addFurnPlan">🛋 ${t('addFurnShort')}</button>`}<button class="tb" data-a="addSockPlan">🔌</button><button class="tb" data-a="roomDetails">☰ ${t('details')}</button><button class="tb" data-a="room3d">🧊 3D</button><button class="tb danger" data-a="delRoom">🗑</button></div>` : '';
+      <span class="grow"></span>${ceilView ? `<button class="tb pri" data-a="addTabloPlan">🔲 ${t('addTablo')}</button><button class="tb pri" data-a="gypDraw">✎🔲 ${t('gypDraw')}</button><button class="tb" data-a="gypLib">📚 ${t('gypLib')}</button><button class="tb pri" data-a="ledDraw">✎💡 ${t('ledLineDraw')}</button>` : `<button class="tb pri" data-a="addFurnPlan">🛋 ${t('addFurnShort')}</button>`}<button class="tb" data-a="addSockPlan">🔌</button><button class="tb" data-a="roomDetails">☰ ${t('details')}</button><button class="tb" data-a="room3d">🧊 3D</button><button class="tb danger" data-a="delRoom">🗑</button></div>` : '';
     requestAnimationFrame(() => { resizePlan(); drawPlan(); });
   }
 
@@ -502,9 +502,30 @@
       commit(() => { rr.ledLines.push(ln); sel = rr.id; });
       ledLineSheet(rr, ln); return;
     }
+    if (drawKind === 'gyp') {
+      if (drawPts.length < 3) { toast(t('tooFew')); return; }
+      const pts = drawPts.slice(); mode = 'select'; drawPts = []; preview = null; drawKind = 'room';
+      const rr = P.rooms.find(x => G.pointInPoly(G.centroid(pts), x.corners)) || (sel && room(sel)) || P.rooms[0];
+      renderPlanUI(); if (!rr) return; ensureRoom(rr);
+      const it = Object.assign(gypItemFromPts(pts), { id: uid(), drop: 25, thick: 10, color: '', led: { on: true, color: 'warm' }, spots: { n: 0 } });
+      tabloSheet(rr, null, it); return;
+    }
     if (drawPts.length < 3) { toast(t('tooFew')); return; }
     const pts = drawPts.slice(); mode = 'select'; drawPts = []; preview = null;
     renderPlanUI(); roomForm(null, { corners: pts });
+  }
+  // world polygon (cm) → custom gypsum piece: centre + size + normalised outline
+  function startGypDraw() {
+    if (!P.rooms.length) { toast(t('noRooms')); return; }
+    $$('.sheet-wrap').forEach(w => w.remove());
+    if (tab !== 'plan') go('plan');
+    mode = 'draw'; drawKind = 'gyp'; drawPts = []; preview = null; ceilView = true; renderPlanUI(); drawPlan(); toast(t('gypDrawHint'));
+  }
+  function gypItemFromPts(pts) {
+    let q = pts.slice(); if (G.signedArea(q) < 0) q.reverse();
+    const xs = q.map(p => p.x), ys = q.map(p => p.y), x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
+    const w = Math.max(1, x1 - x0), d = Math.max(1, y1 - y0), cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
+    return { shape: 'custom', x: G.r2(cx), y: G.r2(cy), rot: 0, w: G.r2(w), d: G.r2(d), pts: q.map(p => [+((p.x - cx) / w).toFixed(4), +((p.y - cy) / d).toFixed(4)]), hp: [] };
   }
   function ledLineSheet(r, ln) {
     const L = ln.closed ? G.perimeter(ln.pts) : ln.pts.reduce((a, p, i) => i ? a + G.dist(ln.pts[i - 1], p) : 0, 0);
@@ -862,9 +883,9 @@
     const path = pts => 'M' + pts.map(p => (p.x + 55).toFixed(1) + ' ' + (p.y + 45).toFixed(1)).join('L') + 'Z';
     return `<svg viewBox="0 0 110 90" width="${size || 60}"><path d="${path(o.outer)}${(o.holes || []).map(h => path(h)).join('')}" fill="currentColor" fill-opacity=".25" fill-rule="evenodd" stroke="currentColor" stroke-width="3"/></svg>`;
   }
-  function tabloSheet(r, it) {
+  function tabloSheet(r, it, preset) {
     const editing = !!it, c0 = G.centroid(r.corners);
-    const cur = it ? clone(it) : { id: uid(), shape: 'rect', w: 160, d: 100, x: G.r2(c0.x), y: G.r2(c0.y), rot: 0, drop: 25, thick: 10, color: '', led: { on: true, color: 'warm' }, spots: { n: 0 } };
+    const cur = it ? clone(it) : preset ? clone(preset) : { id: uid(), shape: 'rect', w: 160, d: 100, x: G.r2(c0.x), y: G.r2(c0.y), rot: 0, drop: 25, thick: 10, color: '', led: { on: true, color: 'warm' }, spots: { n: 0 } };
     const body = () => `<div class="patgrid">${window.Ceil.TABLOS.map(sh => `<button class="pat ${cur.shape === sh ? 'on' : ''}" data-tsh="${sh}">${tabloSvg(sh)}<small>${t('tb_' + sh)}</small></button>`).join('')}
       ${gypLib().map(g => `<button class="pat ${cur.shape === 'custom' && cur.lib === g.id ? 'on' : ''}" data-tcu="${g.id}">${tabloSvg('custom', 60, g)}<small>${esc(g.name)}</small></button>`).join('')}
       <button class="pat add" data-a="gypPhoto">📷<small>${t('gypFromPhoto')}</small></button></div>
@@ -874,6 +895,8 @@
       <label class="sw"><input type="checkbox" id="tbLed" ${cur.led && cur.led.on ? 'checked' : ''}><span>💡 ${t('tabloLed')}</span></label>
       <div class="pal">${LIGHT_COLORS.map(([v, c]) => `<button class="swatch ${cur.led && cur.led.color === v ? 'on' : ''}" data-tlc="${v}" style="background:${c}"></button>`).join('')}</div>
       <div class="row"><button class="tb" id="tbCenter">⊕ ${t('centerRoom')}</button><span class="muted small">${t('tabloMoveHint')}</span></div>
+      <div class="box"><h4>📐 ${t('fitRoom')}</h4><div class="row">${lenField(t('marginWalls'), 60, 'id="tbMg"')}<button class="tb pri" id="tbFit">⤢ ${t('fitApply')}</button></div><p class="muted small">${t('fitHint')}</p></div>
+      ${cur.shape === 'custom' && !cur.lib ? `<div class="row"><button class="tb" id="tbSave">💾 ${t('saveToLib')}</button></div>` : ''}
       <div class="row end">${editing ? '<button class="btn danger" id="tbDel">🗑</button>' : ''}<button class="btn" data-close>${t('cancel')}</button><button class="btn pri" id="tbOk">${t('save')}</button></div>`;
     sheet(editing ? t('tablos') : t('addTablo'), '<div id="tbB"></div>', (b, close) => {
       const read = () => { const W = parse($('#tbW', b).value), Dd = $('#tbD', b) ? parse($('#tbD', b).value) : W; if (W > 0) cur.w = W; if (Dd > 0) cur.d = Dd; const dr = parse($('#tbDrop', b).value), th = parse($('#tbTh', b).value); if (dr >= 0) cur.drop = dr; if (th > 0) cur.thick = th; cur.rot = +$('#tbRot', b).value || 0; cur.spots = { n: Math.max(0, Math.round(+$('#tbSp', b).value || 0)) }; cur.led = Object.assign(cur.led || {}, { on: $('#tbLed', b).checked }); };
@@ -884,6 +907,17 @@
         const gp = $('[data-a="gypPhoto"]', b); if (gp) gp.onclick = ev => { ev.stopPropagation(); read(); gypsumFromPhoto(g => { Object.assign(cur, { shape: 'custom', lib: g.id, pts: clone(g.pts), hp: clone(g.hp || []) }); cur.d = G.r2(cur.w / g.ar); draw(); }); };
         $$('[data-tlc]', b).forEach(x => x.onclick = () => { read(); cur.led.color = x.dataset.tlc; cur.led.on = true; draw(); });
         $('#tbCenter', b).onclick = () => { cur.x = G.r2(c0.x); cur.y = G.r2(c0.y); toast('⊕'); };
+        $('#tbFit', b).onclick = () => { read(); const m = parse($('#tbMg', b).value); if (!(m >= 0)) return toast(t('invalid'));
+          // room box along its first wall, so rotated rooms work too
+          const P0 = r.corners[0], P1 = r.corners[1], ang = Math.atan2(P1.y - P0.y, P1.x - P0.x), ca = Math.cos(-ang), sa = Math.sin(-ang);
+          const loc = r.corners.map(p => ({ x: (p.x - P0.x) * ca - (p.y - P0.y) * sa, y: (p.x - P0.x) * sa + (p.y - P0.y) * ca }));
+          const u0 = Math.min(...loc.map(p => p.x)), u1 = Math.max(...loc.map(p => p.x)), v0 = Math.min(...loc.map(p => p.y)), v1 = Math.max(...loc.map(p => p.y));
+          const W = u1 - u0 - 2 * m, Dd = v1 - v0 - 2 * m; if (W < 20 || Dd < 20) return toast(t('invalid'));
+          const cu = (u0 + u1) / 2, cv2 = (v0 + v1) / 2, c = Math.cos(ang), sn = Math.sin(ang);
+          cur.x = G.r2(P0.x + cu * c - cv2 * sn); cur.y = G.r2(P0.y + cu * sn + cv2 * c); cur.rot = G.r2(ang * 180 / Math.PI);
+          if (cur.shape === 'round') cur.w = cur.d = G.r2(Math.min(W, Dd)); else { cur.w = G.r2(W); cur.d = G.r2(Dd); }
+          draw(); toast('⤢ ' + G.fmtNum(cur.w) + ' × ' + G.fmtNum(cur.d)); };
+        const sv = $('#tbSave', b); if (sv) sv.onclick = () => { read(); const name = prompt(t('designName'), t('gypDesign') + ' ' + (gypLib().length + 1)); if (name == null) return; const g = { id: uid(), name: name || t('gypDesign'), pts: clone(cur.pts), hp: clone(cur.hp || []), ar: G.r2(cur.w / cur.d) }; gypLib().push(g); cur.lib = g.id; LS.set('settings', S); toast('💾 ' + g.name); draw(); };
         const del = $('#tbDel', b); if (del) del.onclick = () => { close(); commit(() => { r.ceilItems = r.ceilItems.filter(x => x.id !== cur.id); }); };
         $('#tbOk', b).onclick = () => { read(); if (cur.drop + cur.thick >= r.height) return toast(t('invalid')); close(); commit(() => { const i = r.ceilItems.findIndex(x => x.id === cur.id); if (i >= 0) r.ceilItems[i] = cur; else r.ceilItems.push(cur); }); if (!editing) toast(t('tabloAdded')); };
       };
@@ -1091,9 +1125,27 @@
   // ---- materials library (gypsum boards, tiles, ceramics, furniture) ----
   function librarySheet(kind) {
     kind = kind || 'tiles';
-    const kinds = ['tiles', 'ceramics', 'boards', 'cladding', 'furniture'];
+    const kinds = ['tiles', 'ceramics', 'boards', 'cladding', 'gypsum', 'furniture'];
     sheet('📚 ' + t('library'), '<div id="lbB"></div>', (b, close) => {
       const draw = () => {
+        if (kind === 'gypsum') {
+          const gl = gypLib();
+          $('#lbB', b).innerHTML = `<div class="seg">${kinds.map(k => `<button data-k="${k}" class="${k === kind ? 'on' : ''}">${t('lib_' + k)}</button>`).join('')}</div>
+            <p class="muted small">${t('gypLibHint')}</p>
+            <div class="row"><button class="btn pri" id="gyPh">📷 ${t('gypFromPhoto')}</button><button class="btn pri" id="gyDr">✎ ${t('gypDraw')}</button></div>
+            <div class="patgrid">${gl.map(g => `<div class="pat gyc">${g.photo ? `<img class="thumb" src="${g.photo}">` : ''}${tabloSvg('custom', 80, g)}<small>${esc(g.name)}</small><div class="row nomg"><button class="tb" data-gya="${g.id}">＋ ${t('addToRoom')}</button><button class="tb danger" data-gyx="${g.id}">🗑</button></div></div>`).join('') || `<p class="muted">—</p>`}</div>`;
+          $$('[data-k]', b).forEach(x => x.onclick = () => { kind = x.dataset.k; draw(); });
+          $('#gyPh', b).onclick = () => gypsumFromPhoto(() => draw());
+          $('#gyDr', b).onclick = () => { close(); startGypDraw(); };
+          $$('[data-gyx]', b).forEach(x => x.onclick = () => { if (!confirm(t('delete') + '?')) return; S.library.gypsum = gl.filter(g => g.id !== x.dataset.gyx); LS.set('settings', S); draw(); });
+          $$('[data-gya]', b).forEach(x => x.onclick = () => { const g = gl.find(q => q.id === x.dataset.gya); if (!P.rooms.length) return toast(t('noRooms'));
+            const go = rr => { ensureRoom(rr); const c0 = G.centroid(rr.corners), W = 160; close(); tabloSheet(rr, null, { id: uid(), shape: 'custom', lib: g.id, pts: clone(g.pts), hp: clone(g.hp || []), w: W, d: G.r2(W / (g.ar || 1.5)), x: G.r2(c0.x), y: G.r2(c0.y), rot: 0, drop: 25, thick: 10, color: '', led: { on: true, color: 'warm' }, spots: { n: 0 } }); };
+            if (P.rooms.length === 1) return go(P.rooms[0]);
+            $('#lbB', b).innerHTML = `<h4>${t('addToRoom')}</h4><div class="cards">${P.rooms.map(rr => `<button class="card" data-tor="${rr.id}"><b>${esc(rr.name)}</b></button>`).join('')}</div>`;
+            $$('[data-tor]', b).forEach(y => y.onclick = () => go(room(y.dataset.tor)));
+          });
+          return;
+        }
         const list = S.library[kind] || [];
         $('#lbB', b).innerHTML = `<div class="seg">${kinds.map(k => `<button data-k="${k}" class="${k === kind ? 'on' : ''}">${t('lib_' + k)}</button>`).join('')}</div>
           ${list.map(x => `<div class="op">${x.photo ? `<img class="fthumb" src="${x.photo}">` : `<span class="swatch-mini" style="background:${esc(x.color || '#ccc')}"></span>`}<b>${esc(x.name)}</b>
@@ -1897,6 +1949,9 @@
         case 'newRoom': roomForm(null, null); break;
         case 'scan': scanStart(); break;
         case 'startDraw': mode = 'draw'; drawKind = 'room'; drawPts = []; preview = null; sel = null; renderPlanUI(); break;
+        case 'gypDraw': startGypDraw(); break;
+        case 'gypDrawX': mode = 'draw'; drawKind = 'gyp'; drawPts = []; preview = null; ceilView = true; renderPlanUI(); drawPlan(); toast(t('gypDrawHint')); break;
+        case 'gypLib': librarySheet('gypsum'); break;
         case 'ledDraw': mode = 'draw'; drawKind = 'led'; drawPts = []; preview = null; ceilView = true; renderPlanUI(); toast(t('ledDrawHint')); break;
         case 'cancelDraw': drawKind = 'room'; mode = 'select'; drawPts = []; preview = null; renderPlanUI(); break;
         case 'ceilView': ceilView = !ceilView; renderPlanUI(); break;
