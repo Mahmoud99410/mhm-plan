@@ -70,6 +70,7 @@
     // walls (band between inner face and outer face)
     for (const r of rooms) {
       const t = r.wallT || 0, sel = r.id === opts.selectedId;
+      if (r.outdoor) { ctx.beginPath(); pathPoly(ctx, v, r.corners); ctx.fillStyle = 'rgba(74,222,128,0.18)'; ctx.fill(); ctx.setLineDash([10, 6]); ctx.lineWidth = sel ? 3 : 2; ctx.strokeStyle = r.fence ? '#a8a29e' : '#16a34a'; ctx.stroke(); ctx.setLineDash([]); continue; }
       const outer = G.offsetPoly(r.corners, t);
       ctx.beginPath(); pathPoly(ctx, v, outer); pathPoly(ctx, v, r.corners.slice().reverse());
       ctx.fillStyle = sel ? pal.wallSel : pal.wall; ctx.globalAlpha = 0.85; ctx.fill('evenodd'); ctx.globalAlpha = 1;
@@ -82,6 +83,7 @@
     if (opts.columns !== false) {
       let gi = 0;
       for (const r of rooms) {
+        if (r.outdoor) continue;
         const t = r.wallT || 0, outer = G.offsetPoly(r.corners, t), W = G.walls(r);
         r.corners.forEach((p, i) => {
           const q = outer[i] || p, c = { x: (p.x + q.x) / 2, y: (p.y + q.y) / 2 };
@@ -99,7 +101,7 @@
     // furniture (floor view only)
     if (opts.furniture !== false && !opts.ceilingView) for (const r of rooms) for (const f of r.furniture || []) drawFurniture(ctx, v, f, pal, fs, opts);
     // gypsum ceiling design outlines (ceiling view)
-    if (opts.ceilingView) for (const r of rooms) drawCeiling(ctx, v, r, pal);
+    if (opts.ceilingView) for (const r of rooms) drawCeiling(ctx, v, r, pal, opts);
     // sockets / switches
     if (!opts.ceilingView && opts.sockets !== false) for (const r of rooms) drawSockets(ctx, v, r, fs);
     // selected opening: dimension chain along its wall
@@ -107,10 +109,10 @@
     // ceiling lighting layer
     if (opts.lights !== false && root.Lights) for (const r of rooms) {
       const st = root.Lights.strip(r);
-      if (st) { ctx.beginPath(); pathPoly(ctx, v, st.line); ctx.setLineDash([8, 5]); ctx.strokeStyle = (root.Lights.KELVIN[r.lights.strip.color] || {}).hex || '#ffd08a'; ctx.lineWidth = 3; ctx.shadowColor = ctx.strokeStyle; ctx.shadowBlur = 8; ctx.stroke(); ctx.shadowBlur = 0; ctx.setLineDash([]); }
-      const sp = root.Lights.spots(r); if (!sp.pts.length) continue;
+      if (st) for (const ln of st.lines) { ctx.beginPath(); pathPoly(ctx, v, ln.line); ctx.setLineDash([8, 5]); const lc = ln.color || r.lights.strip.color; ctx.strokeStyle = (lc && lc[0] === '#') ? lc : ((root.Lights.KELVIN[lc] || {}).hex || '#ffd08a'); ctx.lineWidth = 3; ctx.shadowColor = ctx.strokeStyle; ctx.shadowBlur = 8; ctx.stroke(); ctx.shadowBlur = 0; ctx.setLineDash([]); }
+      const sp = root.Lights.spots(r); if (root.Ceil) sp.pts = sp.pts.concat(root.Ceil.tabloSpots(r)); if (!sp.pts.length) continue;
       const showCodes = opts.ceilingView || opts.selectedId === r.id;
-      const k = (root.Lights.KELVIN[r.lights.spots.color] || {}).hex || '#ffd08a', rad = Math.max(4, (r.lights.spots.size || 9) * v.scale / 2);
+      const sc = r.lights.spots.color, k = (sc && sc[0] === '#') ? sc : ((root.Lights.KELVIN[sc] || {}).hex || '#ffd08a'), rad = Math.max(4, (r.lights.spots.size || 9) * v.scale / 2);
       for (const p of sp.pts) {
         const s0 = toS(v, p);
         ctx.beginPath(); if (r.lights.spots.shape === 'square') ctx.rect(s0.x - rad, s0.y - rad, rad * 2, rad * 2); else ctx.arc(s0.x, s0.y, rad, 0, 7);
@@ -164,8 +166,29 @@
     const a = (f.rot || 0) * Math.PI / 180, c = Math.cos(a), s = Math.sin(a), hw = f.w / 2, hd = f.d / 2;
     return [[-hw, -hd], [hw, -hd], [hw, hd], [-hw, hd]].map(([x, y]) => ({ x: f.x + x * c - y * s, y: f.y + x * s + y * c }));
   }
+  const PLANTS = ['treeRound', 'palm', 'cypress', 'bush', 'rosePot', 'vaseTall', 'gardenLight'];
   function drawFurniture(ctx, v, f, pal, fs, opts) {
     const P = furnCorners(f);
+    const sel = f.id === opts.selFurn;
+    if (PLANTS.includes(f.type)) { // round canopy / pot seen from above
+      const c = toS(v, { x: f.x, y: f.y }), rr = Math.max(4, Math.min(f.w, f.d) / 2 * v.scale);
+      const g = ctx.createRadialGradient(c.x - rr * 0.3, c.y - rr * 0.3, rr * 0.1, c.x, c.y, rr);
+      const base = f.type === 'vaseTall' ? '#d6d3d1' : f.type === 'gardenLight' ? '#fde68a' : f.type === 'rosePot' ? '#e11d48' : '#4d7c0f';
+      g.addColorStop(0, '#ffffff55'); g.addColorStop(0.35, base); g.addColorStop(1, '#1a2e05');
+      ctx.beginPath(); ctx.arc(c.x, c.y, rr, 0, 7); ctx.fillStyle = g; ctx.fill(); ctx.lineWidth = sel ? 3 : 1; ctx.strokeStyle = sel ? pal.wallSel : '#14532d'; ctx.stroke();
+      return;
+    }
+    if (f.type === 'stairs' && root.Stairs) {
+      const L = root.Stairs.layout(Object.assign(root.Stairs.defaults(), f.stair || {})), a = (f.rot || 0) * Math.PI / 180, ca = Math.cos(a), sa = Math.sin(a);
+      const tw = p => ({ x: f.x + p.x * ca - p.y * sa, y: f.y + p.x * sa + p.y * ca });
+      ctx.beginPath(); pathPoly(ctx, v, P); ctx.fillStyle = f.color || '#a8a29e'; ctx.globalAlpha = 0.35; ctx.fill(); ctx.globalAlpha = 1;
+      L.steps.forEach((s0, i) => { const Q = root.Stairs.corners(s0).map(tw); ctx.beginPath(); pathPoly(ctx, v, Q); ctx.fillStyle = s0.landing ? '#d6d3d1' : `rgba(120,113,108,${0.25 + 0.6 * i / L.steps.length})`; ctx.fill(); ctx.lineWidth = 1; ctx.strokeStyle = '#1f2937'; ctx.stroke(); });
+      // arrow up the stairs
+      const first = L.steps[0], last = L.steps[L.steps.length - 1], A = toS(v, tw(first)), B = toS(v, tw(last));
+      ctx.strokeStyle = '#b91c1c'; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(A.x, A.y); ctx.lineTo(B.x, B.y); ctx.stroke(); ctx.beginPath(); ctx.arc(B.x, B.y, 4, 0, 7); ctx.fillStyle = '#b91c1c'; ctx.fill();
+      ctx.lineWidth = sel ? 3 : 1.5; ctx.strokeStyle = sel ? pal.wallSel : '#1f2937'; ctx.beginPath(); pathPoly(ctx, v, P); ctx.stroke();
+      return;
+    }
     ctx.beginPath(); pathPoly(ctx, v, P);
     ctx.fillStyle = f.color || '#a78bfa'; ctx.globalAlpha = 0.75; ctx.fill(); ctx.globalAlpha = 1;
     const img = opts.imgCache && f.photo && opts.imgCache(f.photo);
@@ -179,17 +202,17 @@
     if (Math.min(f.w, f.d) * v.scale > 24) { ctx.font = 'bold ' + Math.round(11 * fs) + 'px system-ui'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillStyle = '#111827'; ctx.fillText(f.name, c.x, c.y - 6 * fs); ctx.font = Math.round(9 * fs) + 'px system-ui'; ctx.fillText(Math.round(f.w) + '×' + Math.round(f.d), c.x, c.y + 7 * fs); }
   }
 
-  function drawCeiling(ctx, v, r, pal) {
-    const c = r.ceiling || {}; if (!c.design || c.design === 'none') return;
-    const w = c.width || 60, line = (pts, dash) => { ctx.beginPath(); pathPoly(ctx, v, pts); ctx.setLineDash(dash || []); ctx.lineWidth = 2; ctx.strokeStyle = pal.wallSel; ctx.stroke(); ctx.setLineDash([]); };
-    const fill = (pts, a) => { ctx.beginPath(); pathPoly(ctx, v, r.corners); pathPoly(ctx, v, pts.slice().reverse()); ctx.globalAlpha = a; ctx.fillStyle = pal.wallSel; ctx.fill('evenodd'); ctx.globalAlpha = 1; };
-    const ins = k => G.offsetPoly(r.corners, -k);
-    if (['frame', 'double', 'rect'].includes(c.design)) { fill(ins(w), 0.18); line(ins(w)); }
-    if (c.design === 'double') line(ins(w * 1.5), [6, 4]);
-    if (c.design === 'rect') line(ins(w + 12), [3, 3]);
-    if (c.design === 'island') { ctx.beginPath(); pathPoly(ctx, v, ins(w)); ctx.globalAlpha = 0.2; ctx.fillStyle = pal.wallSel; ctx.fill(); ctx.globalAlpha = 1; line(ins(w)); }
-    if (c.design === 'circle') { const cen = G.centroid(r.corners), f = root.Lights.frame(r), R = Math.max(30, Math.min(f.W, f.H) / 2 - w), s0 = toS(v, cen); ctx.beginPath(); ctx.arc(s0.x, s0.y, R * v.scale, 0, 7); ctx.lineWidth = 2; ctx.strokeStyle = pal.wallSel; ctx.stroke(); }
-    if (c.design === 'grooves') { const f = root.Lights.frame(r), n = Math.max(2, Math.round(f.W / 80)); for (let i = 1; i < n; i++) { const a = toS(v, f.toW(f.u0 + i * f.W / n, f.v0 + 10)), b = toS(v, f.toW(f.u0 + i * f.W / n, f.v1 - 10)); ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.lineWidth = 2; ctx.strokeStyle = pal.wallSel; ctx.stroke(); } }
+  function drawCeiling(ctx, v, r, pal, opts) {
+    if (!root.Ceil) return;
+    const ds = root.Ceil.design(r);
+    for (const sl of ds.slabs) {
+      ctx.beginPath(); pathPoly(ctx, v, sl.outer); for (const h of sl.holes) pathPoly(ctx, v, h.slice().reverse());
+      const selT = sl.tablo && opts && opts.selTablo === sl.tablo.id;
+      ctx.globalAlpha = sl.tablo ? 0.45 : 0.2; ctx.fillStyle = sl.tablo ? (sl.tablo.color || '#e2e8f0') : pal.wallSel; ctx.fill('evenodd'); ctx.globalAlpha = 1;
+      ctx.lineWidth = selT ? 3.5 : 2; ctx.strokeStyle = selT ? '#f59e0b' : pal.wallSel; ctx.stroke();
+      if (sl.tablo) { const c = toS(v, { x: sl.tablo.x, y: sl.tablo.y }); ctx.font = 'bold 10px system-ui'; ctx.fillStyle = pal.text; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText('T' + ((r.ceilItems || []).indexOf(sl.tablo) + 1) + ' ' + Math.round(sl.tablo.w) + '×' + Math.round(sl.tablo.d), c.x, c.y); }
+    }
+    for (const [a, b] of ds.grooves) { const p = toS(v, a), q = toS(v, b); ctx.beginPath(); ctx.moveTo(p.x, p.y); ctx.lineTo(q.x, q.y); ctx.lineWidth = 2; ctx.strokeStyle = pal.wallSel; ctx.stroke(); }
   }
   function drawSockets(ctx, v, r, fs) {
     const W = G.walls(r);

@@ -97,7 +97,7 @@
   // Main calculation → { lines:[], sections:{}, total }
   function compute(project) {
     const calc = project.calc;
-    const rooms = project.rooms;
+    const rooms = project.rooms, indoor = rooms.filter(r => !r.outdoor);
     const lines = [];
     const info = {};
 
@@ -107,7 +107,7 @@
       for (const r of rooms) {
         if (!sel(calc, 'tiles', r).on) continue;
         const ar = G.area(r.corners); a += ar;
-        const sk = Math.max(0, G.perimeter(r.corners) - doorWidths(r)); skirt += sk;
+        const sk = r.outdoor ? 0 : Math.max(0, G.perimeter(r.corners) - doorWidths(r)); skirt += sk;
         per.push({ room: r.name, area: ar / M2, skirting: sk / 100 });
       }
       const withWaste = a * (1 + t.waste / 100);
@@ -134,10 +134,10 @@
     // ---- gypsum board ----
     if (calc.gypsum.on) {
       const g = calc.gypsum; let ceilA = 0, wallA = 0, studs = 0; const per = [];
-      for (const r of rooms) {
+      for (const r of indoor) {
         const s = sel(calc, 'gypsum', r); if (!s.on) continue;
         let c = s.ceiling ? G.area(r.corners) : 0;
-        if (s.ceiling && r.ceiling && r.ceiling.design && r.ceiling.design !== 'none') c += designExtra(r);
+        if (s.ceiling) c += designExtra(r);
         const w = wallsArea(r, s.walls, 0, r.height, g.deduct);
         ceilA += c; wallA += w.area;
         // wall studs: ceil(L/spacing)+1 studs of room height + top/bottom tracks
@@ -173,7 +173,7 @@
     // ---- paint ----
     if (calc.paint.on) {
       const p = calc.paint; let a = 0; const per = [];
-      for (const r of rooms) {
+      for (const r of indoor) {
         const s = sel(calc, 'paint', r); if (!s.on) continue;
         const c = s.ceiling ? G.area(r.corners) : 0;
         const w = wallsArea(r, s.walls, 0, r.height, p.deduct);
@@ -193,7 +193,7 @@
     // ---- wall ceramics ----
     if (calc.ceramic.on) {
       const c = calc.ceramic; let a = 0; const per = [];
-      for (const r of rooms) {
+      for (const r of indoor) {
         const s = sel(calc, 'ceramic', r); if (!s.on) continue;
         const w = wallsArea(r, s.walls, c.from, c.to, c.deduct);
         a += w.area; per.push({ room: r.name, walls: w.area / M2 });
@@ -208,7 +208,7 @@
     // ---- plaster ----
     if (calc.plaster.on) {
       const p = calc.plaster; let a = 0;
-      for (const r of rooms) {
+      for (const r of indoor) {
         const s = sel(calc, 'plaster', r); if (!s.on) continue;
         a += (s.ceiling ? G.area(r.corners) : 0) + wallsArea(r, s.walls, 0, r.height, p.deduct).area;
       }
@@ -219,7 +219,7 @@
     // ---- blocks ----
     if (calc.blocks.on) {
       const b = calc.blocks; let a = 0;
-      for (const r of rooms) {
+      for (const r of indoor) {
         const s = sel(calc, 'blocks', r); if (!s.on) continue;
         a += wallsArea(r, s.walls, 0, r.height, b.deduct).area;
       }
@@ -231,7 +231,7 @@
     // ---- wall cladding (marble sheets) — per room, panels are not shared between rooms ----
     if (calc.cladding && calc.cladding.on) {
       let area = 0, panels = 0, cost = 0; const per = [];
-      for (const r of rooms) {
+      for (const r of indoor) {
         const c = r.cladding; if (!c || !c.on || !c.walls || !c.walls.some(Boolean)) continue;
         const wa = wallsArea(r, c.walls, c.from || 0, c.to || r.height, c.deduct !== false);
         const pa = (c.panelL || 244) * (c.panelW || 122), n = ceil(wa.area * (1 + (c.waste == null ? 10 : c.waste) / 100) / pa);
@@ -254,8 +254,8 @@
     // ---- lighting (from each room's own lighting design) ----
     if (calc.lighting && calc.lighting.on) {
       const li = calc.lighting; let n = 0, strip = 0, prof = 0; const per = [];
-      for (const r of rooms) {
-        const sp = Lt.spots(r), st = Lt.strip(r);
+      for (const r of indoor) {
+        const sp = { pts: Lt.allSpots(r) }, st = Lt.strip(r);
         n += sp.pts.length; if (st) { strip += st.length; prof += st.profileLength; }
         if (sp.pts.length || st) per.push({ room: r.name, spots: sp.pts.length, strip: st ? st.length / 100 : 0 });
       }
@@ -270,16 +270,8 @@
 
   // extra gypsum area of a ceiling design: the vertical faces of its drops (cm²)
   function designExtra(r) {
-    const c = r.ceiling || {}, d = c.drop || 20, w = c.width || 60;
-    const per = k => G.perimeter(G.offsetPoly(r.corners, -k));
-    switch (c.design) {
-      case 'frame': return per(w) * d;
-      case 'double': return per(w) * d + per(w * 1.5) * d / 2;
-      case 'rect': return per(w) * d + per(w + 12) * d * 0.4;
-      case 'island': return per(w) * 6;
-      case 'circle': { const f = (root.Lights || Lt).frame(r); const R = Math.max(30, Math.min(f.W, f.H) / 2 - w); return 2 * Math.PI * R * d; }
-    }
-    return 0;
+    const C = (typeof module !== 'undefined' && module.exports) ? require('./ceiling.js') : root.Ceil;
+    return C ? C.extraArea(r) : 0;
   }
 
   // Room summary: net/gross floor area, perimeter, wall areas

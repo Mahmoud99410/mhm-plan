@@ -25,7 +25,8 @@
   S.library = Object.assign({ tiles: [], ceramics: [], boards: [], cladding: [], furniture: [] }, S.library || {});
   const darkMQ = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
   const themeEff = () => S.theme === 'system' ? (darkMQ && !darkMQ.matches ? 'light' : 'dark') : S.theme;
-  const BUILTIN_TYPES = ['room', 'bedroom', 'master', 'kids', 'living', 'guest', 'hall', 'dining', 'kitchen', 'bath', 'office', 'corridor', 'storage', 'laundry', 'balcony', 'garage', 'stairs', 'other'];
+  const BUILTIN_TYPES = ['room', 'bedroom', 'master', 'kids', 'living', 'guest', 'hall', 'dining', 'kitchen', 'bath', 'office', 'corridor', 'storage', 'laundry', 'balcony', 'garage', 'stairs', 'entrance', 'garden', 'terrace', 'yard', 'other'];
+  const OUTDOOR_TYPES = ['entrance', 'garden', 'terrace', 'yard'];
   function typeLabel(id) { if (BUILTIN_TYPES.includes(id)) return t('t_' + id); const c = (S.types || []).find(x => x.id === id); return c ? c.name : (id || ''); }
   function typeOptions(selId) { return BUILTIN_TYPES.map(x => ({ id: x, name: t('t_' + x) })).concat(S.types || []).map(o => `<option value="${esc(o.id)}" ${o.id === selId ? 'selected' : ''}>${esc(o.name)}</option>`).join(''); }
   I18n.set(S.lang);
@@ -185,7 +186,7 @@
     hits = []; drawHits = []; labelHits = []; opHits = [];
     let opCodes = null; if (selOp) { const rr = room(selOp.roomId), op = rr && rr.openings.find(o => o.id === selOp.id); if (op) opCodes = codesFor(rr, op); else selOp = null; }
     D.drawRooms(ctx, view, P.rooms, { pal: pal(), selectedId: sel, dims: dimsOn, unit: S.unit, hit: hits, handles: mode === 'select',
-      colColor: S.colColor, colMode: S.colMode, colSize: S.colSize, labelHit: labelHits, imgCache, selFurn, lights: lightsOn || ceilView, ceilingView: ceilView, selOp, opCodes, opHit: opHits });
+      colColor: S.colColor, colMode: S.colMode, colSize: S.colSize, labelHit: labelHits, imgCache, selFurn, lights: lightsOn || ceilView, ceilingView: ceilView, selOp, opCodes, opHit: opHits, selTablo });
     if (mode !== 'draw') return;
     const p = pal();
     if (drawPts.length) {
@@ -204,6 +205,7 @@
       });
     } else if (preview) { const s = D.toS(view, preview); ctx.fillStyle = S.colColor; ctx.fillRect(s.x - 10, s.y - 10, 20, 20); }
   }
+  let selTablo = null;
   let drawHits = [], labelHits = [], selFurn = null, lightsOn = true, ceilView = false, selOp = null, opHits = [];
   function segLabel(ctx, a, b, live) {
     const L = G.dist(a, b); if (L < 1) return null;
@@ -245,7 +247,7 @@
       requestAnimationFrame(() => { resizePlan(); drawPlan(); }); return;
     }
     $('#selPanel').innerHTML = r && mode === 'select' ? `<div class="selbar"><b>${esc(r.name)}</b><span>${typeLabel(r.type)} · ${G.fmtNum(G.area(r.corners) / 10000)} m² · ↕ ${fmtL(r.height)}</span>
-      <span class="grow"></span><button class="tb pri" data-a="addFurnPlan">🛋 ${t('addFurnShort')}</button><button class="tb" data-a="addSockPlan">🔌</button><button class="tb" data-a="roomDetails">☰ ${t('details')}</button><button class="tb" data-a="room3d">🧊 3D</button><button class="tb danger" data-a="delRoom">🗑</button></div>` : '';
+      <span class="grow"></span>${ceilView ? `<button class="tb pri" data-a="addTabloPlan">🔲 ${t('addTablo')}</button>` : `<button class="tb pri" data-a="addFurnPlan">🛋 ${t('addFurnShort')}</button>`}<button class="tb" data-a="addSockPlan">🔌</button><button class="tb" data-a="roomDetails">☰ ${t('details')}</button><button class="tb" data-a="room3d">🧊 3D</button><button class="tb danger" data-a="delRoom">🗑</button></div>` : '';
     requestAnimationFrame(() => { resizePlan(); drawPlan(); });
   }
 
@@ -319,7 +321,11 @@
     if (h) { gesture = { type: 'dimTap', h, s }; return; }
     const lh = labelHits.find(q => Math.hypot(q.x - s.x, q.y - s.y) < 14);
     if (lh) { gesture = { type: 'labelTap', lh, s }; return; }
-    for (const rr of [...P.rooms].reverse()) {
+    if (ceilView) for (const rr of [...P.rooms].reverse()) {
+      const it = [...(rr.ceilItems || [])].reverse().find(q => G.pointInPoly(w, window.Ceil.tabloOutline(q).outer));
+      if (it) { selTablo = it.id; sel = rr.id; gesture = { type: 'tablo', s, r: rr, it, w0: w, ox: it.x, oy: it.y, before: snap(), moved: false }; drawPlan(); return; }
+    }
+    for (const rr of ceilView ? [] : [...P.rooms].reverse()) {
       const f = [...(rr.furniture || [])].reverse().find(f => G.pointInPoly(w, D.furnCorners(f)));
       if (f) { selFurn = f.id; sel = rr.id; gesture = { type: 'furn', s, r: rr, f, w0: w, ox: f.x, oy: f.y, before: snap(), moved: false }; drawPlan(); return; }
     }
@@ -357,9 +363,12 @@
       const r = room(sel), n = r.corners.length; const p = snapPoint(w).p;
       for (const nb of [r.corners[(g.k + n - 1) % n], r.corners[(g.k + 1) % n]]) { if (Math.abs(p.x - nb.x) * view.scale < 10) p.x = nb.x; if (Math.abs(p.y - nb.y) * view.scale < 10) p.y = nb.y; }
       r.corners[g.k] = p; drawPlan();
+    } else if (g.type === 'tablo' && g.moved) {
+      let dx = w.x - g.w0.x, dy = w.y - g.w0.y; if (snapOn) { dx = Math.round(dx / S.grid) * S.grid; dy = Math.round(dy / S.grid) * S.grid; }
+      const c = clampTablo(g.r, g.it, g.ox + dx, g.oy + dy); g.it.x = c.x; g.it.y = c.y; drawPlan();
     } else if (g.type === 'furn' && g.moved) {
       let dx = w.x - g.w0.x, dy = w.y - g.w0.y; if (snapOn) { dx = Math.round(dx / S.grid) * S.grid; dy = Math.round(dy / S.grid) * S.grid; }
-      g.f.x = G.r2(g.ox + dx); g.f.y = G.r2(g.oy + dy); drawPlan();
+      const c = clampFurn(g.r, g.f, g.ox + dx, g.oy + dy); g.f.x = c.x; g.f.y = c.y; drawPlan();
     } else if (g.type === 'op' && g.moved) {
       const wl = G.walls(g.r)[g.op.wall], u = { x: (wl.b.x - wl.a.x) / wl.length, y: (wl.b.y - wl.a.y) / wl.length };
       let right = (w.x - wl.a.x) * u.x + (w.y - wl.a.y) * u.y - g.grab;
@@ -403,6 +412,8 @@
       if (g.moved) { pushBefore(g.before); saveProject(); toast(t('moveOp')); }
       renderPlanUI();
     } else if (g.type === 'opDim') { opSetValue(g.k);
+    } else if (g.type === 'tablo') {
+      if (g.moved) { pushBefore(g.before); saveProject(); renderPlanUI(); } else tabloSheet(g.r, g.it);
     } else if (g.type === 'furn') {
       if (g.moved) { pushBefore(g.before); saveProject(); renderPlanUI(); } else furnSheet(g.r, g.f);
     } else if (g.type === 'labelTap') {
@@ -547,7 +558,8 @@
         close();
         commit(() => {
           const labels = corners.map((_, i) => G.letter(P.nextLabel + i)); P.nextLabel += corners.length;
-          const nr = { id: uid(), name, type, height: H, wallT: T, corners, labels, openings: [] };
+          const nr = { id: uid(), name, type, height: H, wallT: T, corners, labels, openings: [], outdoor: OUTDOOR_TYPES.includes(type) };
+          if (nr.outdoor) nr.floor = { pattern: type === 'garden' || type === 'yard' ? 'grass' : 'pavers', L: 60, W: 60, color: '#d8cfc4', photo: '' };
           ensureRoom(nr); P.rooms.push(nr); sel = nr.id; planFit = true;
         });
         toast(t('created')); resizePlan(); drawPlan();
@@ -623,9 +635,12 @@
     ['diningTable', 160, 90, 75, '#a16207', 0, 'dining'], ['chair', 45, 50, 90, '#a16207', 0, 'dining'],
     ['kitchenBase', 60, 60, 90, '#e7e5e4', 0, 'kitchen'], ['wallCabinet', 60, 35, 70, '#e7e5e4', 150, 'kitchen'], ['fridge', 70, 70, 180, '#d4d4d8', 0, 'kitchen'],
     ['bathtub', 170, 75, 55, '#f8fafc', 0, 'bath'], ['toilet', 40, 70, 80, '#f8fafc', 0, 'bath'], ['washbasin', 60, 50, 85, '#f8fafc', 0, 'bath'], ['shower', 90, 90, 210, '#bae6fd', 0, 'bath'],
-    ['stairs', 100, 300, 300, '#a8a29e', 0, 'other']];
+    ['stairs', 100, 300, 300, '#a8a29e', 0, 'stairs'], ['stairsFloating', 90, 300, 300, '#a8a29e', 0, 'stairs'], ['stairsL', 100, 300, 300, '#a8a29e', 0, 'stairs'], ['stairsU', 100, 300, 300, '#a8a29e', 0, 'stairs'], ['stairsSpiral', 90, 180, 300, '#a8a29e', 0, 'stairs'], ['entranceSteps', 180, 120, 60, '#d6d3d1', 0, 'stairs'],
+    ['treeRound', 220, 220, 420, '#4d7c0f', 0, 'outdoor'], ['palm', 260, 260, 480, '#4d7c0f', 0, 'outdoor'], ['cypress', 80, 80, 360, '#365314', 0, 'outdoor'], ['bush', 90, 90, 80, '#4d7c0f', 0, 'outdoor'], ['flowerBed', 200, 60, 40, '#e11d48', 0, 'outdoor'],
+    ['rosePot', 50, 50, 70, '#e11d48', 0, 'outdoor'], ['vaseTall', 40, 40, 110, '#e7e5e4', 0, 'outdoor'], ['planter', 120, 40, 90, '#78716c', 0, 'outdoor'], ['gardenLight', 20, 20, 90, '#fde68a', 0, 'outdoor'], ['bench', 150, 55, 80, '#92400e', 0, 'outdoor']];
+  const STAIR_PRESET = { stairs: 'straight', stairsFloating: 'floating', stairsL: 'L', stairsU: 'U', stairsSpiral: 'spiral', entranceSteps: 'entrance' };
   const LIGHT_COLORS = [['warm', '#ffc982'], ['neutral', '#fff0d8'], ['cool', '#e4eeff'], ['#ff3b30', '#ff3b30'], ['#ff9500', '#ff9500'], ['#ffd60a', '#ffd60a'], ['#34c759', '#34c759'], ['#00c7be', '#00c7be'], ['#0a84ff', '#0a84ff'], ['#5e5ce6', '#5e5ce6'], ['#bf5af2', '#bf5af2'], ['#ff2d55', '#ff2d55']];
-  const CEIL_DESIGNS = ['none', 'frame', 'double', 'rect', 'island', 'circle', 'grooves'];
+  const CEIL_DESIGNS = window.Ceil.DESIGNS;
   const SOCKETS = ['socket', 'socket2', 'switch', 'switch2', 'tvPoint', 'netPoint', 'acPoint', 'usb'];
   function ensureRoom(r) {
     r.openings = r.openings || []; r.furniture = r.furniture || []; r.sockets = r.sockets || [];
@@ -634,6 +649,7 @@
     if (r.paintCode == null) r.paintCode = '';
     r.floor = Object.assign({ pattern: 'plain', L: 60, W: 60, color: '#d8cfc4', photo: '' }, r.floor || {});
     r.ceiling = Object.assign({ design: 'none', width: 60, drop: 20 }, r.ceiling || {});
+    r.ceilItems = r.ceilItems || [];
     r.cladding = Object.assign({ on: false, walls: [], pattern: 'carrara', panelL: 244, panelW: 122, from: 0, to: 0, waste: 10, price: 0, deduct: true, libId: '' }, r.cladding || {});
     if (r.cladding.walls.length !== r.corners.length) r.cladding.walls = r.corners.map((_, i) => !!r.cladding.walls[i]);
     return r;
@@ -688,6 +704,8 @@
       clInfo = `<table class="wt small"><thead><tr><th>${t('wall')}</th><th>${t('area')}</th><th>${t('panels')}</th></tr></thead><tbody>${rows}</tbody><tfoot><tr><td>${t('total')}</td><td>${G.fmtNum(tot / 10000)} m²</td><td><b>${n}</b>${cl.price ? ' · ' + money(n * cl.price) : ''}</td></tr></tfoot></table>`;
     }
     return `
+    <div class="box"><label class="sw"><input type="checkbox" data-rp="outdoor" data-type="bool" ${r.outdoor ? 'checked' : ''}><span>🌳 <b>${t('outdoorArea')}</b></span></label>
+      ${r.outdoor ? `<label class="sw"><input type="checkbox" data-rp="fence" data-type="bool" ${r.fence ? 'checked' : ''}><span>${t('lowFence')}</span></label>` : ''}</div>
     <details class="box" data-sec="labels" ${secOpen('labels', true)}><summary><b>🔤 ${t('cornerLabels')}</b></summary>
       <p class="muted small">${t('cornerLabelsHint')}</p>
       <div class="lblgrid">${r.labels.map((l, i) => `<label><input data-lbl="${i}" value="${esc(l)}" maxlength="6"></label>`).join('')}</div>
@@ -716,10 +734,14 @@
         ${chk('cladding.deduct', cl.deduct !== false, t('deduct'))}
         ${clInfo}` : ''}
     </details>
-    <details class="box" data-sec="ceil" ${secOpen('ceil', r.ceiling.design !== 'none')}><summary><b>⬜ ${t('gypsumCeiling')}</b> · ${t('cd_' + r.ceiling.design)}</summary>
+    <details class="box" data-sec="ceil" ${secOpen('ceil', r.ceiling.design !== 'none' || r.ceilItems.length > 0)}><summary><b>⬜ ${t('gypsumCeiling')}</b> · ${t('cd_' + r.ceiling.design)}</summary>
       <div class="patgrid">${CEIL_DESIGNS.map(d => `<button class="pat ${r.ceiling.design === d ? 'on' : ''}" data-cdes="${d}">${ceilSvg(d)}<small>${t('cd_' + d)}</small></button>`).join('')}</div>
       ${r.ceiling.design !== 'none' ? `<div class="g2">${len(t('designWidth'), 'ceiling.width', r.ceiling.width)}${len(t('designDrop'), 'ceiling.drop', r.ceiling.drop)}</div>
         <p class="calcinfo">${t('extraGypsum')}: <b>${G.fmtNum(Q.designExtra(r) / 10000)} m²</b> · ${t('hiddenHint')}</p>` : ''}
+      <h4>🔲 ${t('tablos')}</h4>
+      ${r.ceilItems.map((it, k) => `<div class="op"><span class="tbic">${tabloSvg(it.shape, 34)}</span><b>T${k + 1}</b><span>${t('tb_' + it.shape)} ${G.fmtNum(it.w)}×${G.fmtNum(it.d)}</span><span class="muted">↓${G.fmtNum(it.drop)}${it.led && it.led.on ? ' · LED' : ''}${it.spots && it.spots.n ? ' · ' + it.spots.n + ' ' + t('spotsWord') : ''}</span><span class="grow"></span>
+        <button class="tb" data-a="editTablo" data-t="${it.id}">✎</button><button class="tb" data-a="dupTablo" data-t="${it.id}">⧉</button><button class="tb danger" data-a="delTablo" data-t="${it.id}">🗑</button></div>`).join('')}
+      <div class="row"><button class="tb pri" data-a="addTablo">＋ ${t('addTablo')}</button></div>
     </details>
     <details class="box" data-sec="light" ${secOpen('light', L.spots.on || L.strip.on)}><summary><b>💡 ${t('lighting')}</b> ${sp.pts.length ? `· ${sp.pts.length} ${t('spotsWord')}` : ''} ${st ? `· LED ${G.fmtNum(st.length / 100)} m` : ''}</summary>
       ${chk('lights.spots.on', L.spots.on, '<b>' + t('spots') + '</b>')}
@@ -762,8 +784,46 @@
       island: `<rect x="6" y="6" width="68" height="48" ${st} stroke-dasharray="4 3"/><rect x="20" y="16" width="40" height="28" fill="currentColor" opacity=".35" ${st}/>`,
       circle: `<rect x="6" y="6" width="68" height="48" ${st}/><circle cx="40" cy="30" r="17" ${st}/>`,
       grooves: `<rect x="6" y="6" width="68" height="48" ${st}/><path d="M20 10V50M32 10V50M44 10V50M56 10V50" ${st} stroke-width="2"/>`,
+      stepped3: `<rect x="6" y="6" width="68" height="48" ${st}/><rect x="14" y="12" width="52" height="36" ${st}/><rect x="21" y="18" width="38" height="24" ${st}/><rect x="28" y="23" width="24" height="14" ${st}/>`,
+      oval: `<rect x="6" y="6" width="68" height="48" ${st}/><ellipse cx="40" cy="30" rx="26" ry="16" ${st}/>`,
+      octagon: `<rect x="6" y="6" width="68" height="48" ${st}/><path d="M28 14H52L62 22V38L52 46H28L18 38V22Z" ${st}/>`,
+      coffered: `<rect x="6" y="6" width="68" height="48" ${st}/>${[0, 1, 2].map(i => [0, 1].map(j => `<rect x="${14 + i * 18}" y="${14 + j * 17}" width="14" height="13" ${st} stroke-width="2"/>`).join('')).join('')}`,
+      cross: `<rect x="6" y="6" width="68" height="48" ${st}/><rect x="14" y="14" width="22" height="13" ${st} stroke-width="2"/><rect x="44" y="14" width="22" height="13" ${st} stroke-width="2"/><rect x="14" y="33" width="22" height="13" ${st} stroke-width="2"/><rect x="44" y="33" width="22" height="13" ${st} stroke-width="2"/>`,
+      beams: `<rect x="6" y="6" width="68" height="48" ${st}/><rect x="22" y="6" width="6" height="48" fill="currentColor" opacity=".5"/><rect x="38" y="6" width="6" height="48" fill="currentColor" opacity=".5"/><rect x="54" y="6" width="6" height="48" fill="currentColor" opacity=".5"/>`,
+      waves: `<rect x="6" y="6" width="68" height="48" ${st}/><path d="M16 18Q22 12 28 18T40 18T52 18T64 18V42Q58 48 52 42T40 42T28 42T16 42Z" ${st}/>`,
+      diagonal: `<rect x="6" y="6" width="68" height="48" ${st}/><path d="M10 40L34 10M22 50L62 10M44 50L70 22" ${st} stroke-width="2"/>`,
     }[d] || '';
     return `<svg viewBox="0 0 80 60" width="70">${body}</svg>`;
+  }
+  // tablo shape preview from its real outline
+  function tabloSvg(shape, size) {
+    const o = window.Ceil.tabloLocal({ shape, w: 100, d: shape === 'round' ? 100 : 66 });
+    const path = pts => 'M' + pts.map(p => (p.x + 55).toFixed(1) + ' ' + (p.y + 45).toFixed(1)).join('L') + 'Z';
+    return `<svg viewBox="0 0 110 90" width="${size || 60}"><path d="${path(o.outer)}${(o.holes || []).map(h => path(h)).join('')}" fill="currentColor" fill-opacity=".25" fill-rule="evenodd" stroke="currentColor" stroke-width="3"/></svg>`;
+  }
+  function tabloSheet(r, it) {
+    const editing = !!it, c0 = G.centroid(r.corners);
+    const cur = it ? clone(it) : { id: uid(), shape: 'rect', w: 160, d: 100, x: G.r2(c0.x), y: G.r2(c0.y), rot: 0, drop: 25, thick: 10, color: '', led: { on: true, color: 'warm' }, spots: { n: 0 } };
+    const body = () => `<div class="patgrid">${window.Ceil.TABLOS.map(sh => `<button class="pat ${cur.shape === sh ? 'on' : ''}" data-tsh="${sh}">${tabloSvg(sh)}<small>${t('tb_' + sh)}</small></button>`).join('')}</div>
+      <div class="g2">${lenField(t('length'), cur.w, 'id="tbW"')}${cur.shape === 'round' ? '' : lenField(t('width'), cur.d, 'id="tbD"')}
+        ${lenField(t('tabloDrop'), cur.drop, 'id="tbDrop"')}${lenField(t('tabloThick'), cur.thick, 'id="tbTh"')}
+        ${numField(t('rotation') + '°', cur.rot || 0, 'id="tbRot"')}${numField(t('spotsInTablo'), (cur.spots && cur.spots.n) || 0, 'id="tbSp"')}</div>
+      <label class="sw"><input type="checkbox" id="tbLed" ${cur.led && cur.led.on ? 'checked' : ''}><span>💡 ${t('tabloLed')}</span></label>
+      <div class="pal">${LIGHT_COLORS.map(([v, c]) => `<button class="swatch ${cur.led && cur.led.color === v ? 'on' : ''}" data-tlc="${v}" style="background:${c}"></button>`).join('')}</div>
+      <div class="row"><button class="tb" id="tbCenter">⊕ ${t('centerRoom')}</button><span class="muted small">${t('tabloMoveHint')}</span></div>
+      <div class="row end">${editing ? '<button class="btn danger" id="tbDel">🗑</button>' : ''}<button class="btn" data-close>${t('cancel')}</button><button class="btn pri" id="tbOk">${t('save')}</button></div>`;
+    sheet(editing ? t('tablos') : t('addTablo'), '<div id="tbB"></div>', (b, close) => {
+      const read = () => { const W = parse($('#tbW', b).value), Dd = $('#tbD', b) ? parse($('#tbD', b).value) : W; if (W > 0) cur.w = W; if (Dd > 0) cur.d = Dd; const dr = parse($('#tbDrop', b).value), th = parse($('#tbTh', b).value); if (dr >= 0) cur.drop = dr; if (th > 0) cur.thick = th; cur.rot = +$('#tbRot', b).value || 0; cur.spots = { n: Math.max(0, Math.round(+$('#tbSp', b).value || 0)) }; cur.led = Object.assign(cur.led || {}, { on: $('#tbLed', b).checked }); };
+      const draw = () => {
+        $('#tbB', b).innerHTML = body();
+        $$('[data-tsh]', b).forEach(x => x.onclick = () => { read(); cur.shape = x.dataset.tsh; if (cur.shape === 'round') cur.d = cur.w; draw(); });
+        $$('[data-tlc]', b).forEach(x => x.onclick = () => { read(); cur.led.color = x.dataset.tlc; cur.led.on = true; draw(); });
+        $('#tbCenter', b).onclick = () => { cur.x = G.r2(c0.x); cur.y = G.r2(c0.y); toast('⊕'); };
+        const del = $('#tbDel', b); if (del) del.onclick = () => { close(); commit(() => { r.ceilItems = r.ceilItems.filter(x => x.id !== cur.id); }); };
+        $('#tbOk', b).onclick = () => { read(); if (cur.drop + cur.thick >= r.height) return toast(t('invalid')); close(); commit(() => { const i = r.ceilItems.findIndex(x => x.id === cur.id); if (i >= 0) r.ceilItems[i] = cur; else r.ceilItems.push(cur); }); if (!editing) toast(t('tabloAdded')); };
+      };
+      draw();
+    }, { wide: true });
   }
   const PROFILES = ['cove', 'l', 'double', 'flat', 'ushape', 'steps', 'shadow', 'wallwash', 'recessed', 'corner', 'floating', 'custom'];
   function profileSvg(kind, r) {
@@ -853,16 +913,42 @@
       { k: 'u0', wall: side(-1, 0), d: u0 - fr.u0, axis: 'u', sign: 1 }, { k: 'u1', wall: side(1, 0), d: fr.u1 - u1, axis: 'u', sign: -1 },
       { k: 'v0', wall: side(0, -1), d: v0 - fr.v0, axis: 'v', sign: 1 }, { k: 'v1', wall: side(0, 1), d: fr.v1 - v1, axis: 'v', sign: -1 }] };
   }
+  // keep a furniture item fully inside its room: stop at the wall and slide along it
+  function clampFurn(r, f, nx, ny) {
+    if (r.outdoor && r.openArea) return { x: nx, y: ny };
+    const poly = G.offsetPoly(r.corners, 0.5), loose = G.offsetPoly(r.corners, 4);
+    const inside = (x, y, P) => D.furnCorners(Object.assign({}, f, { x, y })).every(p => G.pointInPoly(p, P));
+    const ok = (x, y) => inside(x, y, poly);
+    if (ok(nx, ny)) return { x: G.r2(nx), y: G.r2(ny) };
+    if (!inside(f.x, f.y, loose)) return { x: G.r2(nx), y: G.r2(ny) }; // was really outside already: let the user bring it in
+    const search = (x0, y0, x1, y1) => { let lo = 0, hi = 1; for (let i = 0; i < 14; i++) { const m = (lo + hi) / 2; if (ok(x0 + (x1 - x0) * m, y0 + (y1 - y0) * m)) lo = m; else hi = m; } return { x: x0 + (x1 - x0) * lo, y: y0 + (y1 - y0) * lo }; };
+    const sx = ok(f.x, f.y) ? f.x : f.x, sy = f.y;
+    let p = ok(sx, sy) ? search(sx, sy, nx, ny) : { x: sx, y: sy };
+    if (ok(p.x, p.y)) { p = search(p.x, p.y, nx, p.y); p = search(p.x, p.y, p.x, ny); } // slide along the walls
+    return { x: Math.round(p.x * 100) / 100, y: Math.round(p.y * 100) / 100 };
+  }
+  function clampTablo(r, it, nx, ny) {
+    const ins = (x, y, k) => window.Ceil.tabloOutline(Object.assign({}, it, { x, y })).outer.every(p => G.pointInPoly(p, G.offsetPoly(r.corners, k)));
+    const ok = (x, y) => ins(x, y, 0.5);
+    if (ok(nx, ny) || !ins(it.x, it.y, 4)) return { x: G.r2(nx), y: G.r2(ny) };
+    const f = { x: it.x, y: it.y }, srch = (x0, y0, x1, y1) => { let lo = 0, hi = 1; for (let i = 0; i < 14; i++) { const m = (lo + hi) / 2; if (ok(x0 + (x1 - x0) * m, y0 + (y1 - y0) * m)) lo = m; else hi = m; } return { x: x0 + (x1 - x0) * lo, y: y0 + (y1 - y0) * lo }; };
+    let p = srch(f.x, f.y, nx, ny); p = srch(p.x, p.y, nx, p.y); p = srch(p.x, p.y, p.x, ny); return { x: G.r2(p.x), y: G.r2(p.y) };
+  }
   function addFurnitureQuick(r, preset) {
     const [type, w, d, h, color, z] = preset;
     const pos = z ? (() => { const c = G.centroid(r.corners); return { x: G.r2(c.x), y: G.r2(c.y) }; })() : freeSpot(r, w, d);
     const f = { id: uid(), type, name: t('f_' + type), w, d, h, z: z || 0, color, photo: '', x: pos.x, y: pos.y, rot: 0 };
-    if (type === 'stairs') f.steps = 16;
+    if (STAIR_PRESET[type]) {
+      const shape = STAIR_PRESET[type]; f.type = 'stairs';
+      f.stair = Object.assign(window.Stairs.defaults(), { shape }, shape === 'entrance' ? { steps: 3, rise: 15, run: 40, width: 180, material: 'marble' } : shape === 'spiral' ? { width: 90, steps: 16 } : {});
+      const L = window.Stairs.layout(f.stair); f.w = G.r2(L.w); f.d = G.r2(L.d); f.h = G.r2(L.h);
+      const p2 = freeSpot(r, f.w, f.d); f.x = p2.x; f.y = p2.y;
+    }
     commit(() => { r.furniture.push(f); sel = r.id; selFurn = f.id; });
     toast('✓ ' + f.name); return f;
   }
   function furnPicker(r) {
-    const cats = ['bed', 'living', 'office', 'dining', 'kitchen', 'bath', 'other'];
+    const cats = ['bed', 'living', 'office', 'dining', 'kitchen', 'bath', 'stairs', 'outdoor'];
     sheet(t('addFurniture') + ' — ' + r.name, `<p class="muted small">${t('pickPresetQuick')}</p>
       ${cats.map(c => `<h4>${t('fc_' + c)}</h4><div class="fgrid">${FURN_PRESETS.filter(p => p[6] === c).map(p => `<button class="fpre" data-pre="${p[0]}"><span class="fico">${FURN_ICON[p[0]] || '▭'}</span>${t('f_' + p[0])}<small>${p[1]}×${p[2]}</small></button>`).join('')}</div>`).join('')}
       ${(S.library.furniture || []).length ? `<h4>📚 ${t('library')}</h4><div class="fgrid">${S.library.furniture.map(x => `<button class="fpre" data-libf="${x.id}">${x.photo ? `<img src="${x.photo}">` : `<span style="background:${x.color}"></span>`}${esc(x.name)}<small>${G.fmtNum(x.w)}×${G.fmtNum(x.d)}</small></button>`).join('')}</div>` : ''}
@@ -875,7 +961,25 @@
   }
   function afterAdd(r, f) { if (tab === 'plan') { drawPlan(); } const ff = r.furniture.find(q => q.id === f.id); if (ff) setTimeout(() => furnSheet(r, ff), 150); }
   const FURN_ICON = { bedDouble: '🛏', bedSingle: '🛏', wardrobe: '🚪', nightstand: '🗄', sofa: '🛋', armchair: '💺', coffeeTable: '▭', tv: '📺', tvWall: '🖼', tvUnit: '📺', bookshelf: '📚', plant: '🪴', rug: '🟥', curtain: '🪟',
-    computerDesk: '🖥', desk: '🖊', officeChair: '🪑', laptop: '💻', monitor: '🖥', diningTable: '🍽', chair: '🪑', kitchenBase: '🗄', wallCabinet: '🗄', fridge: '🧊', bathtub: '🛁', toilet: '🚽', washbasin: '🚰', shower: '🚿', stairs: '🪜' };
+    computerDesk: '🖥', desk: '🖊', stairsFloating: '🪜', stairsL: '🪜', stairsU: '🪜', stairsSpiral: '🌀', entranceSteps: '🏛', treeRound: '🌳', palm: '🌴', cypress: '🌲', bush: '🌿', flowerBed: '🌷', rosePot: '🌹', vaseTall: '🏺', planter: '🪴', gardenLight: '💡', bench: '🪑', officeChair: '🪑', laptop: '💻', monitor: '🖥', diningTable: '🍽', chair: '🪑', kitchenBase: '🗄', wallCabinet: '🗄', fridge: '🧊', bathtub: '🛁', toilet: '🚽', washbasin: '🚰', shower: '🚿', stairs: '🪜' };
+  function stairForm(f) {
+    const st = Object.assign(window.Stairs.defaults(), f.stair || {}), L = window.Stairs.layout(st);
+    return `<h4>🪜 ${t('stairsShape')}</h4><div class="seg wrapseg" id="stShape">${window.Stairs.SHAPES.map(k => `<button data-v="${k}" class="${st.shape === k ? 'on' : ''}">${t('ss_' + k)}</button>`).join('')}</div>
+      <div class="g2">${numField(t('stepsN'), st.steps, 'id="stN"')}${lenField(t('stepRise'), st.rise, 'id="stR"')}${lenField(t('stepRun'), st.run, 'id="stT"')}${lenField(t('stairWidth'), st.width, 'id="stW"')}
+      <label class="fld"><span>${t('material')}</span><select id="stM">${['marble', 'wood', 'concrete', 'color'].map(m => `<option value="${m}" ${st.material === m ? 'selected' : ''}>${t('mat_' + m)}</option>`).join('')}</select></label></div>
+      <label class="sw"><input type="checkbox" id="stRail" ${st.rail ? 'checked' : ''}><span>${t('railing')}</span></label>
+      <label class="sw"><input type="checkbox" id="stLed" ${st.led && st.led.on ? 'checked' : ''}><span>💡 ${t('stairLed')}</span></label>
+      <div class="pal">${LIGHT_COLORS.map(([v, c]) => `<button class="swatch ${st.led && st.led.color === v ? 'on' : ''}" data-stlc="${v}" style="background:${c}"></button>`).join('')}</div>
+      <p class="calcinfo">${t('totalRise')}: <b>${G.fmtNum(L.h)}</b> cm · ${t('footprint')}: <b>${G.fmtNum(L.w)} × ${G.fmtNum(L.d)}</b> cm · ${t('blondel')}: <b>${G.fmtNum(2 * st.rise + st.run)}</b> cm ${2 * st.rise + st.run >= 60 && 2 * st.rise + st.run <= 66 ? '✓' : '⚠'}</p>`;
+  }
+  function readStair(b, f) {
+    const st = Object.assign(window.Stairs.defaults(), f.stair || {});
+    const on = $('#stShape .on', b); if (on) st.shape = on.dataset.v;
+    st.steps = Math.max(2, Math.round(+$('#stN', b).value || st.steps)); const R = parse($('#stR', b).value), T = parse($('#stT', b).value), W = parse($('#stW', b).value);
+    if (R > 0) st.rise = R; if (T > 0) st.run = T; if (W > 0) st.width = W; st.material = $('#stM', b).value; st.rail = $('#stRail', b).checked;
+    st.led = Object.assign({}, st.led, { on: $('#stLed', b).checked }); const lc = $('[data-stlc].on', b); if (lc) st.led.color = lc.dataset.stlc;
+    return st;
+  }
   function furnSheet(r, f) {
     if (!f) { furnPicker(r); return; }
     const ds = furnDistances(r, f);
@@ -884,7 +988,7 @@
       <label class="fld"><span>${t('roomName')}</span><input id="fuName" value="${esc(f.name)}"></label>
       <div class="g3x">${lenField(t('width'), f.w, 'id="fuW"')}${lenField(t('depth'), f.d, 'id="fuD"')}${lenField(t('height'), f.h, 'id="fuH"')}</div>
       <div class="g2">${lenField(t('heightFloor'), f.z || 0, 'id="fuZ"')}${lenField(t('toCeiling'), r.height - (f.z || 0) - f.h, 'id="fuTop"')}</div>
-      ${f.type === 'stairs' ? numField(t('stepsN'), f.steps || 16, 'id="fuSteps"') + `<p class="calcinfo">${t('stepRise')}: <b>${G.fmtNum(f.h / (f.steps || 16), 1)}</b> cm · ${t('stepRun')}: <b>${G.fmtNum(f.d / (f.steps || 16), 1)}</b> cm</p>` : ''}
+      ${f.type === 'stairs' ? stairForm(f) : ''}
       <h4>${t('distWalls')}</h4>
       <div class="g2">${ds.sides.map(sd => lenField(t('fromWallX') + ' ' + sd.wall, G.r2(sd.d), `data-side="${sd.k}" data-orig="${G.r2(sd.d)}"`)).join('')}</div>
       <div class="row"><span>${t('color')}</span><input type="color" id="fuC" value="${esc(f.color)}"><code id="fuCx">${esc(f.color)}</code><span class="grow"></span>
@@ -892,6 +996,8 @@
       <div class="row end"><button class="btn danger" id="fuDel">🗑</button><button class="btn" data-close>${t('cancel')}</button><button class="btn pri" id="fuOk">${t('save')}</button></div>`, (b, close) => {
       let photo = f.photo || '', rot = f.rot || 0;
       $('#fuC', b).oninput = e => { $('#fuCx', b).textContent = e.target.value; };
+      $$('#stShape button', b).forEach(x => x.onclick = () => $$('#stShape button', b).forEach(y => y.classList.toggle('on', y === x)));
+      $$('[data-stlc]', b).forEach(x => x.onclick = () => { $$('[data-stlc]', b).forEach(y => y.classList.toggle('on', y === x)); $('#stLed', b).checked = true; });
       const ph = src => pickPhoto(src).then(c => { photo = thumb(c, 256); $('#fuC', b).value = avgColor(c); $('#fuCx', b).textContent = $('#fuC', b).value; toast('📷 ✓'); }).catch(e => { if (!/cancel/i.test(String(e && e.message))) toast(t('photoErr')); });
       $('#fuCam', b).onclick = () => ph('camera'); $('#fuGal', b).onclick = () => ph('gallery');
       $('#fuRot', b).onclick = () => { rot = (rot + 90) % 360; toast('⟳ ' + rot + '°'); };
@@ -900,7 +1006,7 @@
       $('#fuOk', b).onclick = () => {
         const v = { name: $('#fuName', b).value.trim() || f.name, w: parse($('#fuW', b).value), d: parse($('#fuD', b).value), h: parse($('#fuH', b).value), z: parse($('#fuZ', b).value) || 0, color: $('#fuC', b).value, photo, rot };
         if (!(v.w > 0 && v.d > 0 && v.h > 0)) { toast(t('invalid')); return; }
-        if ($('#fuSteps', b)) v.steps = Math.max(2, Math.round(+$('#fuSteps', b).value || 16));
+        if (f.type === 'stairs') { const st = readStair(b, f); v.stair = st; const L = window.Stairs.layout(st); v.w = G.r2(L.w); v.d = G.r2(L.d); v.h = G.r2(L.h); }
         if ($('#fuSave', b).checked) { S.library.furniture.push({ id: uid(), type: f.type, name: v.name, w: v.w, d: v.d, h: v.h, z: v.z, color: v.color, photo }); LS.set('settings', S); }
         close();
         commit(() => {
@@ -1092,7 +1198,7 @@
     });
   }
   function toCanvas(src, w, h) {
-    const s = Math.min(1, 1000 / Math.max(w, h)); const c = document.createElement('canvas');
+    const s = Math.min(1, 1600 / Math.max(w, h)); const c = document.createElement('canvas');
     c.width = Math.max(1, Math.round(w * s)); c.height = Math.max(1, Math.round(h * s)); c.getContext('2d').drawImage(src, 0, 0, c.width, c.height); return c;
   }
   function canvasFromSrc(url) {
@@ -1110,9 +1216,28 @@
   function scanWizard(photo) {
     const st = { sens: 0.5, snap: 90, rooms: [], step: -1, ai: false };
     const detect = () => {
-      const ctx = photo.getContext('2d'); const id = ctx.getImageData(0, 0, photo.width, photo.height);
-      const res = window.Sketch.analyze(id, { sens: st.sens });
-      st.rooms = res.rooms.map((r, i) => fromPoly(r.pts, i));
+      // analyse a ≤1000 px copy (fast), keep shapes in full-photo pixels
+      const k = Math.min(1, 1000 / Math.max(photo.width, photo.height)), small = document.createElement('canvas');
+      small.width = Math.round(photo.width * k); small.height = Math.round(photo.height * k); small.getContext('2d').drawImage(photo, 0, 0, small.width, small.height);
+      const res = window.Sketch.analyze(small.getContext('2d').getImageData(0, 0, small.width, small.height), { sens: st.sens });
+      st.rooms = res.rooms.map((r, i) => fromPoly(r.pts.map(p => ({ x: p.x / k, y: p.y / k })), i));
+      if (st.ocr) applyOcr();
+    };
+    // handwriting: lengths written next to walls, letters next to corners
+    const OCR = plugin('CapacitorPluginMlKitTextRecognition');
+    st.ocrAvail = !!(isNative && OCR);
+    const applyOcr = () => {
+      const polys = st.rooms.map(r => r.shape.pts.map(p => ({ x: p.x, y: -p.y })));
+      const res = window.Sketch.assignText(polys, st.ocr, Math.hypot(photo.width, photo.height));
+      st.rooms.forEach((r, i) => { res.lens[i].forEach((v, w) => { if (isFinite(v) && !(r.lens[w] > 0)) r.lens[w] = v; }); if (res.labels[i].some(Boolean)) r.labels = r.shape.walls.map((_, k2) => res.labels[i][k2] || (r.labels && r.labels[k2]) || null); });
+      st.ocrInfo = res;
+    };
+    const runOcr = async b => {
+      if (!st.ocrAvail) return;
+      st.ocrBusy = true; if (b) render(b);
+      try { const r = await OCR.detectText({ base64Image: photo.toDataURL('image/jpeg', 0.92).split(',')[1] }); st.ocr = window.Sketch.elementsFrom(r); st.ocrText = (r.text || '').slice(0, 200); applyOcr(); }
+      catch (e) { st.ocrErr = String(e && (e.message || e)); }
+      st.ocrBusy = false; if (b) render(b);
     };
     const fromPoly = (pts, i, extra) => {
       const sh = window.Sketch.toShape(pts, st.snap || 0);
@@ -1157,6 +1282,7 @@
           <div class="g2"><label class="fld"><span>${t('sens')}</span><input type="range" min="0" max="1" step="0.05" value="${st.sens}" id="scSens"></label>
           <label class="fld"><span>${t('angles')}</span><select id="scSnap"><option value="90" ${st.snap === 90 ? 'selected' : ''}>90°</option><option value="45" ${st.snap === 45 ? 'selected' : ''}>45°</option><option value="0" ${st.snap === 0 ? 'selected' : ''}>${t('free')}</option></select></label></div>
           ${st.rooms.map((r, i) => `<label class="sw"><input type="checkbox" data-inc="${i}" ${r.include ? 'checked' : ''}><span style="color:${D.COLS[i % D.COLS.length]}">■</span><span>${t('t_room')} ${i + 1} — ${r.shape.walls.length} ${t('wallsWord')}</span></label>`).join('')}
+          <div class="ocrbox">${st.ocrAvail ? (st.ocrBusy ? `⏳ ${t('ocrBusy')}` : st.ocrInfo ? `🔍 ${t('ocrFound')}: <b>${st.ocrInfo.nNum}</b> ${t('ocrLens')} · <b>${st.ocrInfo.nLab}</b> ${t('ocrLetters')} <button class="tb" id="scOcr">↻</button>${st.ocrText ? `<br><small class="muted">${esc(st.ocrText)}</small>` : ''}` : `<button class="btn" id="scOcr">🔍 ${t('ocrRun')}</button>${st.ocrErr ? `<br><small class="bad">${esc(st.ocrErr)}</small>` : ''}`) : `<span class="muted small">🔍 ${t('ocrNative')}</span>`}</div>
           <div class="row">${S.apiKey ? `<button class="btn" id="scAI">🤖 ${t('aiRead')}</button>` : `<span class="muted small">🤖 ${t('aiHint')}</span>`}</div>
           <div class="row end"><button class="btn" data-close>${t('cancel')}</button><button class="btn pri" id="scNext" ${st.rooms.some(r => r.include) ? '' : 'disabled'}>${t('next')} ›</button></div>`;
         requestAnimationFrame(() => paintPhoto($('#scC', b)));
@@ -1164,6 +1290,7 @@
         $('#scSnap', b).onchange = e => { st.snap = +e.target.value; resnap(); render(b); };
         $$('[data-inc]', b).forEach(c => c.onchange = () => { st.rooms[+c.dataset.inc].include = c.checked; render(b); });
         const ai = $('#scAI', b); if (ai) ai.onclick = () => aiRead(b);
+        const oc = $('#scOcr', b); if (oc) oc.onclick = () => runOcr(b);
         $('#scNext', b).onclick = () => { st.step = st.rooms.findIndex(r => r.include); render(b); };
         return;
       }
@@ -1239,6 +1366,8 @@
             const a = idx[k], wi = rev ? (a - 1 + n) % n : a, src = (r.walls || [])[wi] || {};
             if (src.length_cm > 0) room.lens[k] = +src.length_cm; room.win[k] = +src.windows || 0; room.door[k] = +src.doors || 0;
           });
+          room.labels = room.shape.pts.map((p, k) => (r.corners[idx[k]] && r.corners[idx[k]].label) ? String(r.corners[idx[k]].label).slice(0, 6) : null);
+          if (!room.labels.some(Boolean)) room.labels = null;
           return room;
         });
         if (!rooms.length) throw new Error(t('noneFound'));
@@ -1283,7 +1412,7 @@
       const nextOp = () => { const it = queue.shift(); if (!it) return; const r = room(it.room.id); const op = r && r.openings.find(o => o.id === it.op.id); if (op) openingForm(r, op.wall, op.kind, op, null, nextOp); else nextOp(); };
       setTimeout(nextOp, 250);
     }
-    close = sheet(t('scanTitle'), '<div id="scBody"></div>', b => render(b), { wide: true });
+    close = sheet(t('scanTitle'), '<div id="scBody"></div>', b => { render(b); if (st.ocrAvail) runOcr(b); }, { wide: true });
   }
 
   // ---------------- 3D tab ----------------
@@ -1299,6 +1428,7 @@
       <button class="chip" data-a="v3snap">📷</button>`;
     $('#v3Hint').textContent = walk ? t('walkHint') : t('tap3d');
     $('#v3Joy').hidden = !walk;
+    if (!$('#v3Zoom')) { const z = document.createElement('div'); z.id = 'v3Zoom'; z.className = 'zoomb'; z.innerHTML = '<button data-zm="1.15">＋</button><button data-zm="0.87">－</button>'; $('#v3Canvas').appendChild(z); z.addEventListener('click', e => { const b2 = e.target.closest('[data-zm]'); if (b2 && window.View3D) window.View3D.zoom(+b2.dataset.zm); }); }
     const go3 = () => {
       if (!window.View3D) return;
       const V = window.View3D;
@@ -1494,7 +1624,7 @@
       <div class="chips" id="sTypes">${typesHtml()}</div>
       <div class="row"><input id="sTypeIn" class="grow" placeholder="${t('typeName')}"><button class="btn" id="sTypeAdd">＋ ${t('addType')}</button></div>
       <div class="row end"><button class="btn" data-close>${t('cancel')}</button><button class="btn pri" id="sOk">${t('save')}</button></div>
-      <p class="muted center">MHM Plan v2.0.0</p>`, (b, close) => {
+      <p class="muted center">MHM Plan v2.1.0</p>`, (b, close) => {
       let col = S.colColor; const types = clone(S.types || []);
       const setCol = c => { col = c; $('#sColC', b).value = c; $$('.swatch', b).forEach(x => x.classList.toggle('on', x.dataset.c === c)); };
       $$('.swatch', b).forEach(x => x.onclick = () => setCol(x.dataset.c));
@@ -1571,6 +1701,11 @@
         case 'floorToQty': { const rr = room(roomView); P.calc.tiles.tileL = rr.floor.L; P.calc.tiles.tileW = rr.floor.W; P.calc.tiles.mode = 'piece'; saveProject(); toast('✓ ' + rr.floor.L + '×' + rr.floor.W); break; }
         case 'cladPhoto': { const rr = room(roomView); pickPhoto('gallery').then(c => { const it = { id: uid(), name: t('cladding') + ' ' + ((S.library.cladding || []).length + 1), L: rr.cladding.panelW, W: rr.cladding.panelL, price: rr.cladding.price || 0, color: avgColor(c), photo: thumb(c, 384) }; S.library.cladding.push(it); LS.set('settings', S); commit(() => { rr.cladding.libId = it.id; }); }).catch(e => { if (!/cancel/i.test(String(e && e.message))) toast(t('photoErr')); }); break; }
         case 'drawProfile': drawProfileSheet(room(roomView)); break;
+        case 'addTablo': tabloSheet(room(roomView), null); break;
+        case 'addTabloPlan': if (r) { ensureRoom(r); tabloSheet(r, null); } break;
+        case 'editTablo': { const rr = room(roomView); tabloSheet(rr, rr.ceilItems.find(x => x.id === a.dataset.t)); break; }
+        case 'dupTablo': { const rr = room(roomView); commit(() => { const it = rr.ceilItems.find(x => x.id === a.dataset.t); rr.ceilItems.push(Object.assign(clone(it), { id: uid(), x: it.x + 30, y: it.y - 30 })); }); break; }
+        case 'delTablo': { const rr = room(roomView); commit(() => { rr.ceilItems = rr.ceilItems.filter(x => x.id !== a.dataset.t); }); break; }
         case 'editFurn': { const rr = room(roomView); furnSheet(rr, rr.furniture.find(f => f.id === a.dataset.f)); break; }
         case 'rotFurn': { const rr = room(roomView); commit(() => { const f = rr.furniture.find(f => f.id === a.dataset.f); f.rot = ((f.rot || 0) + 90) % 360; }); break; }
         case 'delFurn': { const rr = room(roomView); commit(() => { rr.furniture = rr.furniture.filter(f => f.id !== a.dataset.f); }); break; }
@@ -1670,7 +1805,7 @@
   });
 
   // ---------------- boot ----------------
-  window.App = { orderedOpenings, codesFor, typeLabel, _dbg: () => ({ drawHits, hits, view, drawPts }) };
+  window.App = { orderedOpenings, codesFor, typeLabel, clampFurnId: (fid, x, y) => { for (const r of P.rooms) { const f = (r.furniture || []).find(q => q.id === fid); if (f) return clampFurn(r, f, x, y); } return { x, y }; }, _dbg: () => ({ drawHits, hits, view, drawPts }) };
   function boot() {
     const cur = LS.get('current', null);
     loadProject(index.find(x => x.id === cur) ? cur : (index[0] && index[0].id));

@@ -56,3 +56,28 @@ const lr2 = { corners: G.rectCorners(400, 300), lights: Lt.defaults() }; lr2.lig
 let s6 = Lt.spots(lr2); eq(s6.pts.length, 6, 'count 6'); eq(s6.info.cols, 3, '3 cols'); eq(s6.info.gapU, 400 / 3, 'even'); assert.strictEqual(s6.pts[5].code, 'S6');
 lr2.lights.spots.corners = true; s6 = Lt.spots(lr2); eq(s6.pts[0].x, 40, 'corner margin'); eq(s6.info.gapU, 160, 'corner gap');
 console.log('spot count tests passed');
+// ceiling designs & tablos
+const C = require('../www/ceiling.js');
+const cr = { corners: G.rectCorners(500, 400), height: 300, labels: ['A','B','C','D'], openings: [], lights: Lt.defaults(), ceiling: { design: 'frame', width: 60, drop: 20 } };
+let ds = C.design(cr); eq(ds.slabs.length, 1, 'frame slab'); eq(C.heightAt(cr, { x: 30, y: 30 }), 280, 'under frame'); eq(C.heightAt(cr, { x: 250, y: 200 }), 300, 'recess');
+eq(C.extraArea(cr), (380 + 280) * 2 * 20, 'frame extra');
+cr.lights.strip.on = true; eq(Lt.strip(cr).length, (372 + 272) * 2, 'cove strip inside recess');
+for (const d of C.DESIGNS) { cr.ceiling.design = d; const x = C.design(cr); assert.ok(x.slabs.every(s => s.outer.length >= 3), d); }
+cr.ceiling.design = 'none'; cr.ceilItems = [{ id: 't1', shape: 'rect', w: 200, d: 100, x: 250, y: 200, rot: 0, drop: 30, thick: 10, led: { on: true }, spots: { n: 4 } }];
+eq(C.tabloSpots(cr).length, 4, 'tablo spots'); eq(C.heightAt(cr, { x: 250, y: 200 }), 260, 'under tablo');
+for (const sh of C.TABLOS) { cr.ceilItems[0].shape = sh; const o = C.tabloOutline(cr.ceilItems[0]); assert.ok(o.outer.length >= 3 && G.area(o.outer) > 100, sh); }
+console.log('ceiling tests passed');
+// handwriting mapping
+const SK = require('../www/sketch.js');
+eq(SK.cleanNum('412'), 412, 'num'); eq(SK.cleanNum('4.12'), 412, 'm'); eq(SK.cleanNum('4,5m'), 450, 'm unit'); eq(SK.cleanNum('3O0'), 300, 'O→0'); assert.strictEqual(SK.cleanNum('AB'), null);
+const poly = [[{ x: 100, y: 500 }, { x: 500, y: 500 }, { x: 500, y: 100 }, { x: 100, y: 100 }]];
+const res = SK.assignText(poly, [{ text: '412', box: { left: 280, top: 510, right: 320, bottom: 530 } }, { text: '3.6', box: { left: 510, top: 290, right: 540, bottom: 310 } }, { text: 'A', box: { left: 80, top: 505, right: 92, bottom: 520 } }, { text: 'c', box: { left: 505, top: 85, right: 515, bottom: 98 } }], 700);
+eq(res.lens[0][0], 412, 'wall AB'); eq(res.lens[0][1], 360, 'wall BC'); assert.strictEqual(res.labels[0][0], 'A'); assert.strictEqual(res.labels[0][2], 'C');
+console.log('handwriting tests passed');
+// every browser script must at least parse (catches unbalanced braces before a release)
+const { execSync } = require('child_process'), fsx = require('fs'), px = require('path'), os = require('os');
+for (const f of fsx.readdirSync(px.join(__dirname, '..', 'www')).filter(f => f.endsWith('.js'))) {
+  const src = px.join(__dirname, '..', 'www', f), tmp = px.join(os.tmpdir(), 'chk-' + f.replace(/\.js$/, f === 'view3d.js' ? '.mjs' : '.js'));
+  fsx.copyFileSync(src, tmp); execSync('node --check "' + tmp + '"');
+}
+console.log('syntax check passed');

@@ -15,3 +15,9 @@ for (const [dst, src] of Object.entries(files)) {
   fs.copyFileSync(nm(src), to);
 }
 console.log(`copied ${Object.keys(files).length} library files to www/lib`);
+
+// The ML Kit OCR plugin still lists the retired jcenter() repository; use mavenCentral() instead so Android builds resolve.
+try {
+  const g = path.join(__dirname, '..', 'node_modules', '@pantrist', 'capacitor-plugin-ml-kit-text-recognition', 'android', 'build.gradle');
+  if (fs.existsSync(g)) { const s = fs.readFileSync(g, 'utf8'); if (s.includes('jcenter()')) { fs.writeFileSync(g, s.replace(/jcenter\(\)/g, 'mavenCentral()')); console.log('patched OCR plugin repositories'); } }
+} catch (e) { console.warn('OCR plugin patch skipped:', e.message); }

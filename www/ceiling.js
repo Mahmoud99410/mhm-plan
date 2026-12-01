@@ -1,0 +1,143 @@
+// MHM Plan — gypsum ceiling geometry: whole-ceiling designs + standalone "tablo" panels (pure functions)
+// Everything is polygons in plan coordinates (cm). A slab = gypsum volume {outer, holes, top, depth, attached}.
+(function (root) {
+  'use strict';
+  const G = (typeof module !== 'undefined' && module.exports) ? require('./geom.js') : root.Geom;
+  const Lt = () => (typeof module !== 'undefined' && module.exports) ? require('./lights.js') : root.Lights;
+
+  const DESIGNS = ['none', 'frame', 'double', 'stepped3', 'rect', 'island', 'circle', 'oval', 'octagon', 'coffered', 'cross', 'beams', 'waves', 'grooves', 'diagonal'];
+  const TABLOS = ['rect', 'round', 'oval', 'ring', 'frameRect', 'cross', 'lshape', 'octagon', 'hexagon', 'diamond', 'star', 'wave', 'cloud', 'arc'];
+
+  const ccw = pts => G.ensureCCW(pts);
+  function ellipse(cx, cy, a, b, n, rot) { const out = []; n = n || 48; const c = Math.cos(rot || 0), s = Math.sin(rot || 0); for (let i = 0; i < n; i++) { const t = i / n * Math.PI * 2, x = Math.cos(t) * a, y = Math.sin(t) * b; out.push({ x: cx + x * c - y * s, y: cy + x * s + y * c }); } return out; }
+  function regular(n, a, b, phase) { const out = []; for (let i = 0; i < n; i++) { const t = phase + i / n * Math.PI * 2; out.push({ x: Math.cos(t) * a, y: Math.sin(t) * b }); } return out; }
+  const rectPts = (w, d) => [{ x: -w / 2, y: -d / 2 }, { x: w / 2, y: -d / 2 }, { x: w / 2, y: d / 2 }, { x: -w / 2, y: d / 2 }];
+  function place(pts, x, y, rotDeg) { const a = (rotDeg || 0) * Math.PI / 180, c = Math.cos(a), s = Math.sin(a); return pts.map(p => ({ x: G.r2(x + p.x * c - p.y * s), y: G.r2(y + p.x * s + p.y * c) })); }
+
+  // local outline of a tablo (centred at 0,0)
+  function tabloLocal(it) {
+    const w = it.w || 120, d = it.d || 80;
+    switch (it.shape) {
+      case 'round': return { outer: ellipse(0, 0, w / 2, w / 2) };
+      case 'oval': return { outer: ellipse(0, 0, w / 2, d / 2) };
+      case 'ring': return { outer: ellipse(0, 0, w / 2, d / 2), holes: [ellipse(0, 0, w / 2 * 0.62, d / 2 * 0.62)] };
+      case 'frameRect': { const k = Math.min(w, d) * 0.22; return { outer: rectPts(w, d), holes: [rectPts(w - 2 * k, d - 2 * k)] }; }
+      case 'cross': { const a = w / 2, b = d / 2, t = Math.min(w, d) / 6; return { outer: [{ x: -t, y: -b }, { x: t, y: -b }, { x: t, y: -t }, { x: a, y: -t }, { x: a, y: t }, { x: t, y: t }, { x: t, y: b }, { x: -t, y: b }, { x: -t, y: t }, { x: -a, y: t }, { x: -a, y: -t }, { x: -t, y: -t }] }; }
+      case 'lshape': { const a = w / 2, b = d / 2, tw = w * 0.4, td = d * 0.4; return { outer: [{ x: -a, y: -b }, { x: a, y: -b }, { x: a, y: -b + td }, { x: -a + tw, y: -b + td }, { x: -a + tw, y: b }, { x: -a, y: b }] }; }
+      case 'octagon': return { outer: regular(8, w / 2 / Math.cos(Math.PI / 8), d / 2 / Math.cos(Math.PI / 8), Math.PI / 8) };
+      case 'hexagon': return { outer: regular(6, w / 2, d / 2 / Math.cos(Math.PI / 6), 0) };
+      case 'diamond': return { outer: [{ x: 0, y: -d / 2 }, { x: w / 2, y: 0 }, { x: 0, y: d / 2 }, { x: -w / 2, y: 0 }] };
+      case 'star': { const out = []; for (let i = 0; i < 10; i++) { const t = -Math.PI / 2 + i * Math.PI / 5, r = i % 2 ? 0.45 : 1; out.push({ x: Math.cos(t) * w / 2 * r, y: Math.sin(t) * d / 2 * r }); } return { outer: out }; }
+      case 'wave': { const out = [], n = 24; for (let i = 0; i <= n; i++) { const x = -w / 2 + i * w / n; out.push({ x, y: -d / 2 + Math.sin(i / n * Math.PI * 3) * d * 0.12 }); } for (let i = n; i >= 0; i--) { const x = -w / 2 + i * w / n; out.push({ x, y: d / 2 + Math.sin(i / n * Math.PI * 3) * d * 0.12 }); } return { outer: out }; }
+      case 'cloud': { const out = [], n = 60; for (let i = 0; i < n; i++) { const t = i / n * Math.PI * 2, r = 1 + 0.12 * Math.sin(t * 5) + 0.05 * Math.sin(t * 9); out.push({ x: Math.cos(t) * w / 2 * r / 1.15, y: Math.sin(t) * d / 2 * r / 1.15 }); } return { outer: out }; }
+      case 'arc': { const out = [], n = 30, R = w / 2, r2 = R - Math.min(d, R * 0.8); for (let i = 0; i <= n; i++) { const t = Math.PI + i / n * Math.PI; out.push({ x: Math.cos(t) * R, y: Math.sin(t) * R + R / 2 }); } for (let i = n; i >= 0; i--) { const t = Math.PI + i / n * Math.PI; out.push({ x: Math.cos(t) * r2, y: Math.sin(t) * r2 + R / 2 }); } return { outer: out }; }
+      default: return { outer: rectPts(w, d) };
+    }
+  }
+  function tabloOutline(it) {
+    const l = tabloLocal(it);
+    return { outer: ccw(place(l.outer, it.x, it.y, it.rot)), holes: (l.holes || []).map(h => ccw(place(h, it.x, it.y, it.rot))) };
+  }
+
+  // whole-ceiling design → slabs + groove lines
+  function design(r) {
+    const c = r.ceiling || {}, H = r.height, d = c.drop || 20, w = c.width || 60, P = r.corners;
+    const slabs = [], grooves = [];
+    const ins = k => G.offsetPoly(P, -k);
+    const F = Lt().frame(r), toW = (u, v) => F.toW(u, v);
+    const frameRect = (u0, v0, u1, v1) => ccw([toW(u0, v0), toW(u1, v0), toW(u1, v1), toW(u0, v1)]);
+    const cu = (F.u0 + F.u1) / 2, cv = (F.v0 + F.v1) / 2;
+    const att = (holes, depth, outer) => slabs.push({ outer: outer || P, holes, top: H, depth: depth || d, attached: true });
+    switch (c.design) {
+      case 'frame': att([ins(w)]); break;
+      case 'double': att([ins(w)]); att([ins(w * 1.5)], d / 2, ins(w)); break;
+      case 'stepped3': att([ins(w)]); att([ins(w * 1.5)], d * 0.66, ins(w)); att([ins(w * 2)], d * 0.33, ins(w * 1.5)); break;
+      case 'rect': att([ins(w)]); att([ins(w + 12)], d * 0.4, ins(w)); break;
+      case 'island': slabs.push({ outer: ins(w), holes: [], top: H - d, depth: 6, attached: false }); break;
+      case 'circle': { const R = Math.max(30, Math.min(F.W, F.H) / 2 - w); const cc = toW(cu, cv); att([ccw(ellipse(cc.x, cc.y, R, R, 64))]); break; }
+      case 'oval': { const cc = toW(cu, cv), a = Math.max(30, F.W / 2 - w), b = Math.max(30, F.H / 2 - w), ang = Math.atan2(P[1].y - P[0].y, P[1].x - P[0].x); att([ccw(ellipse(cc.x, cc.y, a, b, 72, ang))]); break; }
+      case 'octagon': { const a = Math.max(30, F.W / 2 - w), b = Math.max(30, F.H / 2 - w), k = Math.min(a, b) * 0.42;
+        att([ccw([toW(cu - a + k, cv - b), toW(cu + a - k, cv - b), toW(cu + a, cv - b + k), toW(cu + a, cv + b - k), toW(cu + a - k, cv + b), toW(cu - a + k, cv + b), toW(cu - a, cv + b - k), toW(cu - a, cv - b + k)])]); break; }
+      case 'coffered': {
+        const iu0 = F.u0 + w, iu1 = F.u1 - w, iv0 = F.v0 + w, iv1 = F.v1 - w, beam = Math.max(12, w * 0.35);
+        const nx = Math.max(1, Math.round((iu1 - iu0) / 110)), ny = Math.max(1, Math.round((iv1 - iv0) / 110)), sx = (iu1 - iu0 + beam) / nx, sy = (iv1 - iv0 + beam) / ny;
+        const holes = []; for (let i = 0; i < nx; i++) for (let j = 0; j < ny; j++) holes.push(frameRect(iu0 + i * sx, iv0 + j * sy, iu0 + i * sx + sx - beam, iv0 + j * sy + sy - beam));
+        att(holes); break;
+      }
+      case 'cross': {
+        const b = Math.max(20, w * 0.6), iu0 = F.u0 + w, iu1 = F.u1 - w, iv0 = F.v0 + w, iv1 = F.v1 - w;
+        att([frameRect(iu0, iv0, cu - b / 2, cv - b / 2), frameRect(cu + b / 2, iv0, iu1, cv - b / 2), frameRect(iu0, cv + b / 2, cu - b / 2, iv1), frameRect(cu + b / 2, cv + b / 2, iu1, iv1)]); break;
+      }
+      case 'beams': {
+        const bw = Math.max(15, w * 0.5), n = Math.max(2, Math.round(F.W / 100)), step = F.W / n;
+        for (let i = 1; i < n; i++) { const u = F.u0 + i * step; slabs.push({ outer: frameRect(u - bw / 2, F.v0, u + bw / 2, F.v1), holes: [], top: H, depth: d, attached: true, beam: true }); }
+        break;
+      }
+      case 'waves': {
+        const iu0 = F.u0 + w, iu1 = F.u1 - w, iv0 = F.v0 + w, iv1 = F.v1 - w, n = 40, amp = Math.min(20, w * 0.35), hole = [];
+        for (let i = 0; i <= n; i++) { const u = iu0 + (iu1 - iu0) * i / n; hole.push(toW(u, iv0 + amp * Math.sin(i / n * Math.PI * 4))); }
+        for (let i = n; i >= 0; i--) { const u = iu0 + (iu1 - iu0) * i / n; hole.push(toW(u, iv1 + amp * Math.sin(i / n * Math.PI * 4))); }
+        att([ccw(hole)]); break;
+      }
+      case 'grooves': { const n = Math.max(2, Math.round(F.W / 80)); for (let i = 1; i < n; i++) grooves.push([toW(F.u0 + i * F.W / n, F.v0 + 10), toW(F.u0 + i * F.W / n, F.v1 - 10)]); break; }
+      case 'diagonal': { for (let k = -F.H; k < F.W; k += 70) { const t0 = Math.max(10 - k, 10), t1 = Math.min(F.W - 10 - k, F.H - 10); if (t1 - t0 > 20) grooves.push([toW(F.u0 + k + t0, F.v0 + t0), toW(F.u0 + k + t1, F.v0 + t1)]); } break; }
+    }
+    // standalone tablos
+    for (const it of r.ceilItems || []) { const o = tabloOutline(it); slabs.push({ outer: o.outer, holes: o.holes, top: H - (it.drop || 0), depth: it.thick || 10, attached: false, tablo: it }); }
+    return { slabs, grooves };
+  }
+
+  // height of the gypsum surface above a point (where a spotlight would sit)
+  function heightAt(r, p, ds) {
+    ds = ds || design(r); let h = r.height;
+    for (const s of ds.slabs) if (G.pointInPoly(p, s.outer) && !s.holes.some(hh => G.pointInPoly(p, hh))) h = Math.min(h, s.top - s.depth);
+    return h;
+  }
+
+  // where hidden LED strips go: [{line, y (strip height), top (surface lit above), kind, length}]
+  function coves(r, ds) {
+    ds = ds || design(r); const out = [], s = r.lights && r.lights.strip, c = r.ceiling || {};
+    const strip = s && s.on;
+    if (strip) {
+      const att = ds.slabs.filter(x => x.attached && !x.beam);
+      if (att.length) for (const sl of att) for (const h of sl.holes) out.push({ line: G.offsetPoly(h, -4), y: sl.top - sl.depth + 4, top: sl.top, kind: 'cove' });
+      else if (c.design === 'island') { const sl = ds.slabs.find(x => !x.attached && !x.tablo); if (sl) out.push({ line: G.offsetPoly(sl.outer, -4), y: sl.top + 2, top: r.height, kind: 'top' }); }
+      else out.push({ line: G.offsetPoly(r.corners, -(s.offset || 15)), y: r.height - 12, top: r.height, kind: 'plain' });
+    }
+    for (const sl of ds.slabs) if (sl.tablo && sl.tablo.led && sl.tablo.led.on) out.push({ line: G.offsetPoly(sl.outer, -4), y: sl.top + 2, top: r.height, kind: 'top', color: sl.tablo.led.color });
+    out.forEach(o => { o.length = G.perimeter(o.line); });
+    return out;
+  }
+
+  // spotlights placed under each tablo (evenly inside its shape)
+  function tabloSpots(r) {
+    const pts = [];
+    (r.ceilItems || []).forEach((it, k) => {
+      const n = Math.round((it.spots && it.spots.n) || 0); if (!n) return;
+      const o = tabloOutline(it), loc = tabloLocal(it);
+      let cand = [];
+      if (it.shape === 'round' || it.shape === 'ring' || it.shape === 'oval' || it.shape === 'cloud') {
+        const rr = it.shape === 'ring' ? 0.81 : n === 1 ? 0 : 0.6;
+        for (let i = 0; i < n; i++) { const t = i / n * Math.PI * 2; cand.push({ x: Math.cos(t) * (it.w / 2) * rr, y: Math.sin(t) * ((it.shape === 'round' ? it.w : it.d) / 2) * rr }); }
+      } else {
+        const b = Lt().bestGrid(n, it.w, it.d); for (let i = 0; i < b.rows; i++) for (let j = 0; j < b.cols; j++) cand.push({ x: -it.w / 2 + (j + 0.5) * it.w / b.cols, y: -it.d / 2 + (i + 0.5) * it.d / b.rows });
+      }
+      place(cand, it.x, it.y, it.rot).forEach((p, i) => { if (G.pointInPoly(p, o.outer) && !o.holes.some(h => G.pointInPoly(p, h))) pts.push({ x: p.x, y: p.y, code: 'T' + (k + 1) + '-S' + (i + 1), tablo: it.id, h: r.height - (it.drop || 0) - (it.thick || 10) }); });
+      void loc;
+    });
+    return pts;
+  }
+
+  // gypsum area added by the design (vertical faces + undersides of floating parts), cm²
+  function extraArea(r) {
+    const ds = design(r); let a = 0;
+    for (const s of ds.slabs) {
+      if (s.attached && !s.beam) a += s.holes.reduce((t, h) => t + G.perimeter(h), 0) * s.depth;
+      else { a += G.perimeter(s.outer) * s.depth + s.holes.reduce((t, h) => t + G.perimeter(h), 0) * s.depth; a += G.area(s.outer) - s.holes.reduce((t, h) => t + G.area(h), 0); if (s.beam) a += 0; }
+    }
+    return a;
+  }
+
+  const api = { DESIGNS, TABLOS, design, tabloOutline, tabloLocal, heightAt, coves, tabloSpots, extraArea };
+  if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.Ceil = api;
+})(typeof window !== 'undefined' ? window : globalThis);

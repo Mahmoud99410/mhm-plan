@@ -187,6 +187,46 @@
     return res;
   }
 
-  const api = { analyze, toShape, solveWalls, simplifyClosed };
+  // ---------- handwriting: numbers → nearest wall, letters → nearest corner ----------
+  // polys: [[{x,y}…]] image coords, wall i = pts[i]→pts[i+1]; elements: [{text, box:{left,top,right,bottom}}]
+  function cleanNum(t) {
+    let s = String(t).trim().replace(/[٠-٩]/g, d => '٠١٢٣٤٥٦٧٨٩'.indexOf(d)).replace(/\s+/g, '');
+    const unit = (s.match(/(cm|mm|m|سم|م)$/i) || [])[1] || '';
+    s = s.slice(0, s.length - unit.length);
+    if (!/\d/.test(s)) return null;
+    s = s.replace(/[Oo]/g, '0').replace(/[Il|]/g, '1').replace(/[Ss]/g, '5').replace(/[Bb]/g, '8').replace(/[Zz]/g, '2').replace(',', '.');
+    if (!/^\d{1,4}(\.\d{1,3})?$/.test(s)) return null;
+    const v = parseFloat(s); if (!(v > 0)) return null;
+    const u = unit.toLowerCase();
+    let cm = u === 'm' || u === 'م' ? v * 100 : u === 'mm' ? v / 10 : (s.includes('.') && v < 30 ? v * 100 : v);
+    if (cm < 10 || cm > 5000) return null; return Math.round(cm * 100) / 100;
+  }
+  function segDist(p, a, b) { const dx = b.x - a.x, dy = b.y - a.y, L2 = dx * dx + dy * dy || 1; let t = ((p.x - a.x) * dx + (p.y - a.y) * dy) / L2; t = Math.max(0, Math.min(1, t)); return Math.hypot(p.x - a.x - t * dx, p.y - a.y - t * dy); }
+  function assignText(polys, elements, diag) {
+    const lens = polys.map(p => p.map(() => NaN)), labels = polys.map(p => p.map(() => null));
+    const best = polys.map(p => p.map(() => Infinity)), bestL = polys.map(p => p.map(() => Infinity));
+    let nNum = 0, nLab = 0;
+    for (const e of elements) {
+      const c = { x: (e.box.left + e.box.right) / 2, y: (e.box.top + e.box.bottom) / 2 }, txt = String(e.text).trim();
+      const num = cleanNum(txt);
+      if (num != null) {
+        let br = -1, bw = -1, bd = Infinity;
+        polys.forEach((P, ri) => P.forEach((a, i) => { const b = P[(i + 1) % P.length], d = segDist(c, a, b); if (d < bd) { bd = d; br = ri; bw = i; } }));
+        if (br >= 0 && bd < diag * 0.14 && bd < best[br][bw]) { best[br][bw] = bd; lens[br][bw] = num; }
+        continue;
+      }
+      if (/^[A-Za-z]{1,2}\d{0,2}$/.test(txt)) {
+        let br = -1, bk = -1, bd = Infinity;
+        polys.forEach((P, ri) => P.forEach((a, k) => { const d = Math.hypot(c.x - a.x, c.y - a.y); if (d < bd) { bd = d; br = ri; bk = k; } }));
+        if (br >= 0 && bd < diag * 0.1 && bd < bestL[br][bk]) { bestL[br][bk] = bd; labels[br][bk] = txt.toUpperCase(); }
+      }
+    }
+    lens.forEach(r => r.forEach(v => { if (isFinite(v)) nNum++; })); labels.forEach(r => r.forEach(v => { if (v) nLab++; }));
+    return { lens, labels, nNum, nLab };
+  }
+  // flatten ML Kit blocks → word elements
+  function elementsFrom(res) { const out = []; for (const b of (res && res.blocks) || []) for (const l of b.lines || []) { const els = l.elements && l.elements.length ? l.elements : [l]; for (const e of els) if (e.boundingBox) out.push({ text: e.text, box: e.boundingBox }); } return out; }
+
+  const api = { analyze, toShape, solveWalls, simplifyClosed, assignText, cleanNum, elementsFrom };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.Sketch = api;
 })(typeof window !== 'undefined' ? window : globalThis);

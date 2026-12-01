@@ -56,15 +56,22 @@
     return best;
   }
 
+  // hidden LED: follows the gypsum design (coves, floating parts, tablos) — see ceiling.js
   function strip(room) {
-    const L = room.lights; if (!L || !L.strip || !L.strip.on) return null;
-    const c = room.ceiling || {};
-    const off = ['frame', 'double', 'rect'].includes(c.design) ? (c.width || 60) + 4 : c.design === 'island' ? (c.width || 60) + 2 : L.strip.offset;
-    const line = G.offsetPoly(room.corners, -off);
-    return { line, length: G.perimeter(line), profileLength: G.perimeter(room.corners) };
+    const C = (typeof module !== 'undefined' && module.exports) ? require('./ceiling.js') : root.Ceil;
+    const L = room.lights;
+    if (!C) { if (!L || !L.strip || !L.strip.on) return null; const line = G.offsetPoly(room.corners, -L.strip.offset); return { line, lines: [{ line }], length: G.perimeter(line), profileLength: G.perimeter(room.corners) }; }
+    const cv = C.coves(room); if (!cv.length) return null;
+    const length = cv.reduce((a, c) => a + c.length, 0);
+    return { line: cv[0].line, lines: cv, length, profileLength: length };
+  }
+  // every spotlight of the room: the main layout + those under tablos
+  function allSpots(room) {
+    const C = (typeof module !== 'undefined' && module.exports) ? require('./ceiling.js') : root.Ceil;
+    const a = spots(room).pts; return C ? a.concat(C.tabloSpots(room)) : a;
   }
 
   const KELVIN = { warm: { k: 3000, hex: '#ffd08a' }, neutral: { k: 4000, hex: '#fff1d6' }, cool: { k: 6500, hex: '#e6f0ff' } };
-  const api = { defaults, spots, strip, frame, KELVIN, bestGrid };
+  const api = { defaults, spots, strip, allSpots, frame, KELVIN, bestGrid };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.Lights = api;
 })(typeof window !== 'undefined' ? window : globalThis);
