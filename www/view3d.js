@@ -472,10 +472,22 @@ function buildRooms(rooms, o, onTex) {
       const profs = window.Ceil && window.Ceil.profiles ? window.Ceil.profiles(r, cm.ds) : [];
       for (const pf of profs) {
         lit = true;
-        const col = lightHex(pf.color || (r.lights.profile && r.lights.profile.color)), y = pf.y - 0.25, sw = pf.width || 3;
-        grp.add(ribbon(pf.line, pf.closed, sw + 1.2, 'center', y + 0.05, std('#9ca3af', 0.3, { metalness: 0.8 })));
-        grp.add(ribbon(pf.line, pf.closed, sw, 'center', y - 0.05, new THREE.MeshBasicMaterial({ color: col, toneMapped: false, side: THREE.DoubleSide })));
-        if (show) { grp.add(ribbon(pf.line, pf.closed, 7, 'left', y - 0.1, glowMat(col, 0.35))); grp.add(ribbon(pf.line, pf.closed, 7, 'right', y - 0.1, glowMat(col, 0.35))); }
+        const col = lightHex(pf.color || (r.lights.profile && r.lights.profile.color)), y = pf.y - 0.25, sw = pf.width || 1.6, st = pf.style || {};
+        const led = new THREE.MeshBasicMaterial({ color: col, toneMapped: false, side: THREE.DoubleSide });
+        if (pf.face === 'face') { // light line in the vertical face of the gypsum step
+          const mid = pf.y + (pf.top - pf.y) * 0.45; grp.add(wallRibbon(pf.line, mid - sw / 2, mid + sw / 2, 0.35, led));
+          if (show) grp.add(wallRibbon(pf.line, mid - 10, mid + 10, 0.3, glowMat(col, 0.35, true)));
+        } else {
+          const n = pf.lines || 1, lines = n === 1 ? [pf.line] : Array.from({ length: n }, (_, k) => offsetLine(pf.line, pf.closed, (k - (n - 1) / 2) * (pf.gap || 6)));
+          for (const ln of lines) {
+            if (st.dark) grp.add(ribbon(ln, pf.closed, sw + st.dark * 2, 'center', y + 0.08, std('#1f2937', 0.9)));
+            grp.add(ribbon(ln, pf.closed, sw + 2 * (st.flange || 0.5), 'center', y + 0.05, std(st.body || '#9ca3af', 0.3, { metalness: st.body ? 0.2 : 0.8 })));
+            grp.add(ribbon(ln, pf.closed, sw, 'center', y - (st.dome ? 0.6 : 0.05), led));
+            if (show) { const gw = st.dome ? 12 : st.dark ? 4 : 7; grp.add(ribbon(ln, pf.closed, gw, 'left', y - 0.1, glowMat(col, 0.35))); grp.add(ribbon(ln, pf.closed, gw, 'right', y - 0.1, glowMat(col, 0.35))); }
+          }
+          if (show && pf.face === 'corner') grp.add(wallRibbon(G.ensureCCW(r.corners), y - 30, y - 0.3, 0.5, glowMat(col, 0.55, true)));
+          if (show && pf.face === 'wash') grp.add(wallRibbon(G.ensureCCW(r.corners), y - 90, y - 0.3, 0.5, glowMat(col, 0.6, true)));
+        }
         if (show && dyn < DYN_MAX) { const cc = G.centroid(pf.line); const pl = new THREE.PointLight(col, 2, 0, 2); pl.position.set(cc.x, pf.y - 70, -cc.y); grp.add(pl); dyn++; }
       }
     }

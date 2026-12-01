@@ -171,27 +171,54 @@
     out.forEach(o => { o.length = G.perimeter(o.line); });
     return out;
   }
+  // engraved LED profile types (aluminium channels cut into the gypsum) — widths in cm
+  //  place: line = normal line on the gypsum face · wallCorner = in the wall/ceiling corner · wallWash = near the wall, lights the wall
+  //         stepEdge = on the outer edge of a gypsum step · stepFace = in the vertical face of the step
+  const PROFILE_TYPES = {
+    trimless10: { w: 1.0, place: 'line' }, trimless16: { w: 1.6, place: 'line' }, wide25: { w: 2.5, place: 'line' }, wide50: { w: 5, place: 'line' },
+    twin: { w: 1.2, lines: 2, gap: 6, place: 'line' }, triple: { w: 1, lines: 3, gap: 5, place: 'line' },
+    flange: { w: 1.6, flange: 1.2, place: 'line' }, shadow: { w: 1.4, dark: 2.2, place: 'line' }, black: { w: 1.6, flange: 0.6, body: '#111827', place: 'line' },
+    dome: { w: 2.2, dome: true, place: 'line' }, roundCorners: { w: 1.6, round: true, place: 'line' },
+    wallCorner: { w: 1.6, place: 'wallCorner' }, wallWash: { w: 1.8, place: 'wallWash' }, stepEdge: { w: 1.6, place: 'stepEdge' }, stepFace: { w: 1.6, place: 'stepFace' }, floorUp: { w: 1.2, lines: 2, gap: 10, place: 'line' },
+  };
+  const ptype = pf => PROFILE_TYPES[(pf && pf.type) || 'trimless16'] || PROFILE_TYPES.trimless16;
+  // rounded copy of a closed loop (for bendable channels)
+  function roundLoop(lp, R) {
+    const out = [], n = lp.length;
+    for (let i = 0; i < n; i++) {
+      const a = lp[(i + n - 1) % n], b = lp[i], c = lp[(i + 1) % n], l1 = G.dist(a, b), l2 = G.dist(b, c), r = Math.min(R, l1 / 2, l2 / 2);
+      if (r < 2) { out.push(b); continue; }
+      const p1 = { x: b.x + (a.x - b.x) * r / l1, y: b.y + (a.y - b.y) * r / l1 }, p2 = { x: b.x + (c.x - b.x) * r / l2, y: b.y + (c.y - b.y) * r / l2 };
+      for (let k = 0; k <= 6; k++) { const t = k / 6, u = 1 - t; out.push({ x: u * u * p1.x + 2 * u * t * b.x + t * t * p2.x, y: u * u * p1.y + 2 * u * t * b.y + t * t * p2.y }); }
+    }
+    return out;
+  }
   // LED PROFILE (بروفايل): an aluminium profile set into a groove cut in the gypsum — the light is a flush line on the gypsum face
   // [{line, closed, y, color, width, length, src: gyp|wall|tablo|drawn, id}]
   function profiles(r, ds) {
     ds = ds || design(r); const out = [], pf = r.lights && r.lights.profile;
     const inset = pf ? Math.max(3, pf.inset || 8) : 8;
+    const ty = ptype(pf);
     if (pf && pf.on) {
-      const att = ds.slabs.filter(x => x.attached && !x.beam);
-      if (pf.where === 'gyp' && att.length) {
-        for (const sl of att) for (const h of sl.holes) { const hh = G.ensureCCW(h); out.push({ line: G.offsetPoly(hh, inset), closed: true, y: sl.top - sl.depth, src: 'gyp' }); }
+      const att = ds.slabs.filter(x => x.attached && !x.beam), holes = att.flatMap(sl => sl.holes.map(h => ({ h: G.ensureCCW(h), sl })));
+      if (ty.place === 'wallCorner') out.push({ line: G.offsetPoly(r.corners, -0.8), closed: true, y: heightAt(r, G.offsetPoly(r.corners, -2)[0], ds), src: 'wall', face: 'corner' });
+      else if (ty.place === 'wallWash') { const ln = G.offsetPoly(r.corners, -10); out.push({ line: ln, closed: true, y: heightAt(r, ln[0], ds), src: 'wall', face: 'wash' }); }
+      else if ((ty.place === 'stepEdge' || ty.place === 'stepFace') && holes.length) for (const { h, sl } of holes) out.push({ line: ty.place === 'stepEdge' ? G.offsetPoly(h, 1) : h, closed: true, y: sl.top - sl.depth, top: sl.top, src: 'gyp', face: ty.place === 'stepFace' ? 'face' : 'edge' });
+      else if (pf.where === 'gyp' && holes.length) {
+        for (const { h, sl } of holes) out.push({ line: G.offsetPoly(h, inset), closed: true, y: sl.top - sl.depth, src: 'gyp' });
       } else {
         const ln = G.offsetPoly(r.corners, -Math.max(5, pf.offset || 30));
         out.push({ line: ln, closed: true, y: heightAt(r, ln[0], ds), src: 'wall' });
       }
-      out.forEach(o => { o.color = pf.color; o.width = pf.width || 3; });
+      out.forEach(o => { o.color = pf.color; o.width = ty.w; });
     }
     for (const sl of ds.slabs) if (sl.tablo && sl.tablo.led && sl.tablo.led.on && sl.tablo.led.mode === 'profile') {
       const o = G.ensureCCW(sl.outer), xs = o.map(p => p.x), ys = o.map(p => p.y), span = Math.min(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys));
-      out.push({ line: span > 3 * inset ? G.offsetPoly(o, -inset) : o, closed: true, y: sl.top - sl.depth, src: 'tablo', color: sl.tablo.led.color, width: (pf && pf.width) || 3 });
+      out.push({ line: span > 3 * inset ? G.offsetPoly(o, -inset) : o, closed: true, y: sl.top - sl.depth, src: 'tablo', color: sl.tablo.led.color, width: ty.w });
     }
     for (const ln of r.ledLines || []) if (ln.pts && ln.pts.length > 1) out.push({ line: ln.pts, closed: !!ln.closed, y: heightAt(r, G.centroid(ln.pts), ds), src: 'drawn', color: ln.color, width: ln.width || 3, id: ln.id });
-    out.forEach(o => { o.length = o.closed ? G.perimeter(o.line) : o.line.reduce((a, p, i) => i ? a + G.dist(o.line[i - 1], p) : 0, 0); });
+    out.forEach(o => { if (ty.round && o.closed && o.src !== 'drawn') o.line = roundLoop(o.line, 25); o.type = (pf && pf.type) || 'trimless16'; o.lines = ty.lines || 1; o.gap = ty.gap || 0; o.style = ty;
+      o.length = o.closed ? G.perimeter(o.line) : o.line.reduce((a, p, i) => i ? a + G.dist(o.line[i - 1], p) : 0, 0); });
     return out;
   }
 
@@ -224,6 +251,6 @@
     return a;
   }
 
-  const api = { profiles, DESIGNS, TABLOS, design, tabloOutline, tabloLocal, heightAt, coves, tabloSpots, extraArea };
+  const api = { PROFILE_TYPES, profiles, DESIGNS, TABLOS, design, tabloOutline, tabloLocal, heightAt, coves, tabloSpots, extraArea };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.Ceil = api;
 })(typeof window !== 'undefined' ? window : globalThis);

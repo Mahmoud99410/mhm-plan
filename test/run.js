@@ -52,9 +52,15 @@ lr.lights.spots.margin = 40; sp = Lt.spots(lr); eq(sp.info.gapU, 320 / 3, 'margi
 lr.lights.spots.mode = 'perimeter'; lr.lights.spots.perWall = 2; sp = Lt.spots(lr); eq(sp.pts.length, 8, 'perimeter count');
 lr.lights.strip.on = true; eq(Lt.strip(lr).length, 2 * (370 + 270), 'strip length');
 console.log('lighting tests passed');
+const C0 = require('../www/ceiling.js');
 const lr2 = { corners: G.rectCorners(400, 300), lights: Lt.defaults() }; lr2.lights.spots.on = true; lr2.lights.spots.count = 6;
 let s6 = Lt.spots(lr2); eq(s6.pts.length, 6, 'count 6'); eq(s6.info.cols, 3, '3 cols'); eq(s6.info.gapU, 400 / 3, 'even'); assert.strictEqual(s6.pts[5].code, 'S6');
-lr2.lights.spots.corners = true; s6 = Lt.spots(lr2); eq(s6.pts[0].x, 40, 'corner margin'); eq(s6.info.gapU, 160, 'corner gap');
+lr2.labels = ['A', 'B', 'C', 'D']; lr2.lights.spots.corners = true; s6 = Lt.spots(lr2); eq(s6.pts[0].x, 40, 'corner margin'); eq(s6.pts.length, 6, 'corners + rest'); assert.ok(s6.pts.some(p => p.x === 200 && p.y === 40), 'middle spot between corner spots');
+['A', 'B', 'C', 'D'].forEach(c => assert.ok(s6.pts.some(p => p.corner === c), 'corner spot ' + c));
+lr2.lights.spots.skipCorners = ['C']; s6 = Lt.spots(lr2); assert.ok(!s6.pts.some(p => p.corner === 'C'), 'excluded corner'); lr2.lights.spots.skipCorners = [];
+{ const Lr = { corners: [{x:0,y:0},{x:400,y:0},{x:400,y:250},{x:200,y:250},{x:200,y:450},{x:0,y:450}], labels: ['A','B','C','D','E','F'], height: 300, lights: Lt.defaults(), ceiling: { design: 'frameRound', width: 60, drop: 20 }, openings: [] };
+  Lr.lights.spots.on = true; Lr.lights.spots.count = 8; let q = Lt.spots(Lr); eq(q.pts.length, 8, 'L room count'); eq(Lt.check(Lr).length, 0, 'L room no warnings');
+  const ds = C0.design(Lr); assert.ok(ds.slabs.every(sl => sl.holes.every(h => h.every(p => G.pointInPoly(p, Lr.corners)))), 'L room design inside'); }
 console.log('spot count tests passed');
 // ceiling designs & tablos
 const C = require('../www/ceiling.js');

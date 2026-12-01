@@ -236,6 +236,7 @@
       <button class="tb pri" data-a="newRoom">＋ ${t('addRoom')}</button>
       <button class="tb" data-a="startDraw">✎ ${t('draw')}</button>
       <button class="tb" data-a="scan">📷 ${t('fromPhoto')}</button>
+      <button class="tb" data-a="planSnap" ${P.rooms.length ? '' : 'disabled'}>📷</button>
       <button class="tb" data-a="undo" ${undoStack.length ? '' : 'disabled'}>↶</button>
       <button class="tb" data-a="redo" ${redoStack.length ? '' : 'disabled'}>↷</button>
       <button class="tb" data-a="fit">⤢</button>
@@ -662,7 +663,7 @@
         <div><span>${t('wallsArea')}</span><b>${G.fmtNum(s.wallsNet)} m²</b></div>
         <div><span>${t('volume')}</span><b>${G.fmtNum(s.volume)} m³</b></div>
       </div>
-      <h3>${t('walls')}</h3>
+      <details class="box" data-sec="struct" ${secOpen('struct', false)}><summary><b>🧱 ${t('structSec')}</b> · ${W.length} ${t('wallsWord')} · ${r.openings.filter(o => o.kind === 'window').length} ${t('winsWord')} · ${r.openings.filter(o => o.kind === 'door').length} ${t('doorsWord')}</summary>
       ${W.map((w, i) => {
         const ops = orderedOpenings(r, i);
         return `<div class="wall">
@@ -676,6 +677,11 @@
           <div class="row"><button class="tb" data-a="addOp" data-kind="window" data-w="${i}">${t('addWindow')}</button><button class="tb" data-a="addOp" data-kind="door" data-w="${i}">${t('addDoor')}</button></div>
         </div>`;
       }).join('')}
+      <h4>🏛 ${t('cornerLabels')}</h4>
+      <p class="muted small">${t('cornerLabelsHint')}</p>
+      <div class="lblgrid">${r.labels.map((l, i) => `<label><input data-lbl="${i}" value="${esc(l)}" maxlength="6"></label>`).join('')}</div>
+      <div class="row"><button class="tb" data-a="relabel">${t('relabelSeq')}</button></div>
+      </details>
       ${roomExtras(r)}`;
   }
 
@@ -751,6 +757,7 @@
     const patGrid = (attr, cur, filter) => `<div class="patgrid">${window.Tex.list().filter(filter || (() => true)).map(p => `<button class="pat ${p.id === cur ? 'on' : ''}" ${attr}="${p.id}"><img src="${window.Tex.preview(p.id)}"><small>${esc(I18n.lang === 'ar' ? p.ar : p.en)}</small></button>`).join('')}</div>`;
     let spInfo = '';
     if (sp.info && sp.info.mode === 'grid') spInfo = `${t('spotsResult')}: <b>${sp.info.count}</b> (${sp.info.rows} × ${sp.info.cols}) · ${t('gapBetween')}: <b>${G.fmtNum(sp.info.gapU, 1)}</b> × <b>${G.fmtNum(sp.info.gapV, 1)}</b> cm · ${t('fromWall')}: <b>${G.fmtNum(sp.info.edgeU, 1)}</b> / <b>${G.fmtNum(sp.info.edgeV, 1)}</b> cm`;
+    if (sp.info && sp.info.mode === 'corners') spInfo = `${t('spotsResult')}: <b>${sp.info.count}</b> · ${t('cornerSpots')}: <b>${sp.info.corners}</b> (${t('fromWall')} <b>${G.fmtNum(sp.info.margin)}</b> cm)${sp.info.skipped.length ? ' · ' + t('exceptCorners') + ' ' + sp.info.skipped.join(', ') : ''}`;
     if (sp.info && sp.info.mode === 'frame') spInfo = `${t('spotsResult')}: <b>${sp.info.count}</b> · ${t('onGypBand')} · ${t('fromWall')}: <b>${G.fmtNum(sp.info.fromWall, 1)}</b> cm · ${t('gapBetween')} ≈ <b>${G.fmtNum(sp.info.gap, 1)}</b> cm`;
     if (sp.info && sp.info.mode === 'spread') spInfo = `${t('spotsResult')}: <b>${sp.info.count}</b> · ${t('spreadInfo')}`;
     if (sp.info && sp.info.mode === 'perimeter') spInfo = `${t('spotsResult')}: <b>${sp.info.count}</b> · ${t('fromWall')}: <b>${G.fmtNum(sp.info.offset)}</b> cm<br>` + sp.info.walls.map((w, i) => `${W[i].code}: ${t('gapBetween')} <b>${G.fmtNum(w.gap, 1)}</b> · ${t('fromCorner')} <b>${G.fmtNum(w.edge, 1)}</b>`).join(' • ');
@@ -759,7 +766,7 @@
       const d = W.map((w, i) => ({ code: w.code, d: sd(p, r.corners[i], r.corners[(i + 1) % n]), ang: Math.atan2(r.corners[(i + 1) % n].y - r.corners[i].y, r.corners[(i + 1) % n].x - r.corners[i].x) })).sort((x, y) => x.d - y.d);
       const f = d[0], s2 = d.find(x => Math.abs(Math.sin(x.ang - f.ang)) > 0.5) || d[1]; return [f, s2].filter(Boolean).map(x => `${x.code} <b>${G.fmtNum(x.d, 1)}</b>`).join(' · '); };
     const allSp = window.Lights.allSpots(r), warns = window.Lights.check(r);
-    const spotTable = allSp.length ? `<table class="wt small"><thead><tr><th>${t('code')}</th><th>${t('fromWalls')} (cm)</th></tr></thead><tbody>${allSp.map(p => `<tr class="${warns.some(w => w.code.split('/').includes(p.code)) ? 'warnrow' : ''}"><td><b class="code spotc">${p.code}</b></td><td>${wd(p)}</td></tr>`).join('')}</tbody></table>` : '';
+    const spotTable = allSp.length ? `<table class="wt small"><thead><tr><th>${t('code')}</th><th>${t('fromWalls')} (cm)</th></tr></thead><tbody>${allSp.map(p => `<tr class="${warns.some(w => w.code.split('/').includes(p.code)) ? 'warnrow' : ''}"><td><b class="code spotc">${p.code}</b>${p.corner ? ' <small>(' + esc(p.corner) + ')</small>' : ''}</td><td>${wd(p)}</td></tr>`).join('')}</tbody></table>` : '';
     const warnBox = warns.length ? `<div class="warnbox">⚠ <b>${t('spotWarnTitle')}</b><ul>${warns.map(w => `<li><b>${w.code}</b> — ${t(w.key)}${w.v != null ? ' (' + G.fmtNum(w.v, 1) + ' cm)' : ''}</li>`).join('')}</ul></div>` : '';
     const cl = r.cladding;
     let clInfo = '';
@@ -772,11 +779,6 @@
     return `
     <div class="box"><label class="sw"><input type="checkbox" data-rp="outdoor" data-type="bool" ${r.outdoor ? 'checked' : ''}><span>🌳 <b>${t('outdoorArea')}</b></span></label>
       ${r.outdoor ? `<label class="sw"><input type="checkbox" data-rp="fence" data-type="bool" ${r.fence ? 'checked' : ''}><span>${t('lowFence')}</span></label>` : ''}</div>
-    <details class="box" data-sec="labels" ${secOpen('labels', true)}><summary><b>🔤 ${t('cornerLabels')}</b></summary>
-      <p class="muted small">${t('cornerLabelsHint')}</p>
-      <div class="lblgrid">${r.labels.map((l, i) => `<label><input data-lbl="${i}" value="${esc(l)}" maxlength="6"></label>`).join('')}</div>
-      <div class="row"><button class="tb" data-a="relabel">${t('relabelSeq')}</button></div>
-    </details>
     <details class="box" data-sec="floor" ${secOpen('floor', false)}><summary><b>🟫 ${t('floorTiles')}</b> <img class="fthumb" src="${r.floor.photo || window.Tex.preview(r.floor.pattern, r.floor.color)}"> ${G.fmtNum(r.floor.L)}×${G.fmtNum(r.floor.W)}</summary>
       ${patGrid('data-fpat', r.floor.photo ? '' : r.floor.pattern)}
       <div class="g2">${len(t('tileL'), 'floor.L', r.floor.L)}${len(t('tileW'), 'floor.W', r.floor.W)}
@@ -814,7 +816,7 @@
       ${chk('lights.spots.on', L.spots.on, '<b>' + t('spots') + '</b>')}
       ${L.spots.on ? `<p class="muted small">${t('spotsWhere')}</p><div class="seg" data-rseg="lights.spots.where">${['auto', 'room', 'frame', 'recess'].map(m => `<button data-v="${m}" class="${(L.spots.where || 'auto') === m ? 'on' : ''}">${t('sw_' + m)}</button>`).join('')}</div>
       <div class="seg" data-rseg="lights.spots.mode">${['count', 'grid', 'perimeter'].map(m => `<button data-v="${m}" class="${L.spots.mode === m ? 'on' : ''}">${t('sm_' + m)}</button>`).join('')}</div>
-      <div class="g2">${L.spots.mode === 'count' ? num(t('spotsHowMany'), 'lights.spots.count', L.spots.count) + `<div>${chk('lights.spots.corners', L.spots.corners, t('spotsCorners'))}</div>` + (L.spots.corners ? len(t('cornerMarginL'), 'lights.spots.cornerMargin', L.spots.cornerMargin) : '')
+      <div class="g2">${L.spots.mode === 'count' ? num(t('spotsHowMany'), 'lights.spots.count', L.spots.count) + `<div>${chk('lights.spots.corners', L.spots.corners, t('spotsCorners'))}</div>` + (L.spots.corners ? len(t('cornerMarginL'), 'lights.spots.cornerMargin', L.spots.cornerMargin) + `<div class="span2"><p class="muted small">${t('cornersMust')}</p><div class="chips">${r.labels.map(lb => { const off = (L.spots.skipCorners || []).includes(lb); return `<button class="chip ${off ? '' : 'on'}" data-skipc="${esc(lb)}">${off ? '✕' : '✓'} ${esc(lb)}</button>`; }).join('')}</div></div>` : '')
         : L.spots.mode === 'grid' ? num(t('rowsN'), 'lights.spots.rows', L.spots.rows) + num(t('colsN'), 'lights.spots.cols', L.spots.cols) + len(t('marginOpt'), 'lights.spots.margin', L.spots.margin)
         : num(t('perWallN'), 'lights.spots.perWall', L.spots.perWall) + len(t('offsetWall'), 'lights.spots.offset', L.spots.offset)}
         <label class="fld"><span>${t('shapeL')}</span>${sel('lights.spots.shape', [['round', t('round')], ['square', t('square')]], L.spots.shape)}</label>
@@ -828,13 +830,18 @@
         <div class="patgrid">${PROFILES.map(k => `<button class="pat prof ${L.strip.profile === k ? 'on' : ''}" data-prof="${k}">${profileSvg(k, r)}<small>${t('p_' + k)}</small></button>`).join('')}</div>
         ${L.strip.profile === 'custom' ? `<div class="row"><button class="tb" data-a="drawProfile">✎ ${t('drawProfile')}</button></div>` : ''}
         <p class="calcinfo">LED: <b>${G.fmtNum(st.length / 100)} m</b> · ${t('profileLen')}: <b>${G.fmtNum(st.profileLength / 100)} m</b></p>` : ''}
-      <div class="box sub"><p class="muted small">${t('hiddenVsProfile')}</p>
-      ${chk('lights.profile.on', L.profile.on, '<b>▬ ' + t('engravedProfile') + '</b>')}
-      ${L.profile.on ? `<div class="seg" data-rseg="lights.profile.where">${['gyp', 'wall'].map(m => `<button data-v="${m}" class="${L.profile.where === m ? 'on' : ''}">${t('pw_' + m)}</button>`).join('')}</div>
-        <div class="g2">${L.profile.where === 'gyp' ? len(t('insetFromEdge'), 'lights.profile.inset', L.profile.inset) : len(t('offsetWall'), 'lights.profile.offset', L.profile.offset)}${len(t('slotWidth'), 'lights.profile.width', L.profile.width)}</div>
-        <p class="muted small">${t('lightColor')}</p>${colorRow('profile')}
-        ${pfl ? `<p class="calcinfo">${t('engravedProfile')}: <b>${G.fmtNum(pfl.length / 100)} m</b>${pfl.lines.some(x => x.src === 'drawn') ? ' · ' + t('inclDrawn') : ''}</p>` : ''}` : ''}
-      <div class="row"><button class="tb" data-a="ledDrawRoom">✎ ${t('ledLineDraw')}</button></div></div>
+
+    </details>
+    <details class="box" data-sec="prof" ${secOpen('prof', L.profile.on || (r.ledLines || []).length > 0)}><summary><b>▬ ${t('engravedProfile')}</b> ${pfl ? `· ${G.fmtNum(pfl.length / 100)} m` : ''}</summary>
+      <p class="muted small">${t('hiddenVsProfile')}</p>
+      ${chk('lights.profile.on', L.profile.on, '<b>' + t('profileOn') + '</b>')}
+      <p class="muted small">${t('profileType')}: <b>${t('pt_' + (L.profile.type || 'trimless16'))}</b></p>
+      <div class="patgrid">${Object.keys(window.Ceil.PROFILE_TYPES).map(k => `<button class="pat prof ${(L.profile.type || 'trimless16') === k ? 'on' : ''}" data-ptype="${k}">${ptypeSvg(k)}<small>${t('pt_' + k)}</small></button>`).join('')}</div>
+      ${L.profile.on ? `${['line'].includes(window.Ceil.PROFILE_TYPES[L.profile.type || 'trimless16'].place) ? `<div class="seg" data-rseg="lights.profile.where">${['gyp', 'wall'].map(m => `<button data-v="${m}" class="${L.profile.where === m ? 'on' : ''}">${t('pw_' + m)}</button>`).join('')}</div>
+        <div class="g2">${L.profile.where === 'gyp' ? len(t('insetFromEdge'), 'lights.profile.inset', L.profile.inset) : len(t('offsetWall'), 'lights.profile.offset', L.profile.offset)}</div>` : `<p class="calcinfo">${t('pp_' + window.Ceil.PROFILE_TYPES[L.profile.type].place)}</p>`}
+        <p class="muted small">${t('lightColor')}</p>${colorRow('profile')}` : ''}
+      ${pfl ? `<p class="calcinfo">${t('engravedProfile')}: <b>${G.fmtNum(pfl.length / 100)} m</b>${pfl.lines[0] && pfl.lines[0].lines > 1 ? ' · LED <b>' + G.fmtNum(pfl.length * pfl.lines[0].lines / 100) + ' m</b>' : ''}${pfl.lines.some(x => x.src === 'drawn') ? ' · ' + t('inclDrawn') : ''}</p>` : ''}
+      <div class="row"><button class="tb pri" data-a="ledDrawRoom">✎ ${t('ledLineDraw')}</button></div>
     </details>
     <details class="box" data-sec="elec" ${secOpen('elec', r.sockets.length > 0)}><summary><b>🔌 ${t('electric')}</b> ${r.sockets.length ? '· ' + r.sockets.length : ''}</summary>
       ${r.sockets.map(so => `<div class="op"><b class="code elc">${esc(so.code)}</b><span>${t('el_' + so.kind)}</span><span class="muted">${W[so.wall] ? W[so.wall].code : ''} · →${G.fmtNum(so.right)} · ↑${G.fmtNum(so.z)}</span><span class="grow"></span>
@@ -963,6 +970,26 @@
       };
       draw();
     }, { wide: true });
+  }
+  // cross-section drawings of the engraved profiles (gypsum board, aluminium channel, LED, light)
+  function ptypeSvg(k) {
+    const T = window.Ceil.PROFILE_TYPES[k] || {}, g = '#cbd5e1', al = T.body || '#94a3b8', led = '#fbbf24';
+    const board = (x, y, w, h) => `<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="${g}" stroke="#64748b" stroke-width="1"/><path d="M${x + 4} ${y + h}l6 -${h}M${x + 14} ${y + h}l6 -${h}M${x + 24} ${y + h}l6 -${h}" stroke="#94a3b8" stroke-width=".8"/>`;
+    const rays = (cx, cy, spread, down) => [-1, -0.5, 0, 0.5, 1].map(i => `<line x1="${cx}" y1="${cy}" x2="${cx + i * spread}" y2="${cy + (down || 22)}" stroke="${led}" stroke-width="1.4" opacity=".7"/>`).join('');
+    const chan = (cx, y, w, depth) => `<path d="M${cx - w / 2 - 6} ${y}h6v-${depth}h${w}v${depth}h6" fill="none" stroke="${al}" stroke-width="2.5"/><circle cx="${cx}" cy="${y - depth + 4}" r="2.5" fill="${led}"/><line x1="${cx - w / 2}" y1="${y - 1}" x2="${cx + w / 2}" y2="${y - 1}" stroke="#f8fafc" stroke-width="2"/>`;
+    let body = '';
+    const y = 26;
+    if (T.place === 'wallCorner') body = `${board(4, 8, 72, 10)}<rect x="62" y="18" width="14" height="40" fill="${g}" stroke="#64748b"/><path d="M52 ${y - 8}v8h10v-8" fill="none" stroke="${al}" stroke-width="2.5"/><circle cx="57" cy="${y - 4}" r="2.5" fill="${led}"/>${rays(57, y, 10, 26)}`;
+    else if (T.place === 'wallWash') body = `${board(4, 8, 72, 10)}<rect x="66" y="18" width="10" height="40" fill="${g}" stroke="#64748b"/>${chan(50, 18, 8, 9)}<path d="M50 20l14 30M50 20l15 18M50 20l10 34" stroke="${led}" stroke-width="1.6" opacity=".8"/>`;
+    else if (T.place === 'stepFace') body = `${board(4, 8, 40, 10)}<rect x="44" y="8" width="32" height="26" fill="${g}" stroke="#64748b"/><path d="M44 16h-1v8h1" stroke="${al}" stroke-width="3"/><circle cx="46" cy="20" r="2.5" fill="${led}"/><path d="M44 20l-20 4M44 20l-20 -6M44 20l-18 12" stroke="${led}" stroke-width="1.4" opacity=".7"/>`;
+    else if (T.place === 'stepEdge') body = `${board(4, 8, 40, 10)}<rect x="44" y="8" width="32" height="26" fill="${g}" stroke="#64748b"/><path d="M40 34h8v-8" fill="none" stroke="${al}" stroke-width="2.5"/><circle cx="45" cy="31" r="2.5" fill="${led}"/>${rays(44, 34, 12, 18)}`;
+    else {
+      body = board(4, 8, 72, 18);
+      const n = T.lines || 1, gap = 14, w = Math.max(4, (T.w || 1.6) * 4);
+      for (let i = 0; i < n; i++) { const cx = 40 + (i - (n - 1) / 2) * gap; body += (T.dark ? `<rect x="${cx - w / 2 - 4}" y="${y - 10}" width="${w + 8}" height="10" fill="#1f2937"/>` : '') + chan(cx, y, w, 10) + (T.flange ? `<line x1="${cx - w / 2 - 6}" y1="${y + 1}" x2="${cx + w / 2 + 6}" y2="${y + 1}" stroke="${al}" stroke-width="2"/>` : '') + (T.dome ? `<path d="M${cx - w / 2} ${y}q${w / 2} 7 ${w} 0" fill="#f8fafc" stroke="#e2e8f0"/>` : '') + rays(cx, y + 2, 10 + w); }
+      if (T.round) body += `<path d="M10 52q0 -6 6 -6h48q6 0 6 6" fill="none" stroke="${led}" stroke-width="2"/>`;
+    }
+    return `<svg viewBox="0 0 80 60" width="70">${body}</svg>`;
   }
   const PROFILES = ['cove', 'l', 'double', 'ushape', 'steps', 'shadow', 'wallwash', 'corner', 'floating', 'custom'];
   function profileSvg(kind, r) {
@@ -1659,6 +1686,7 @@
         ${vpick(carc ? t('carcassVeneer') : t('mainVeneer'), 'veneer')}${carc || d.kind === 'bed' ? vpick(t('doorVeneer'), 'doorVeneer') : ''}${d.kind === 'kitchen' || d.kind === 'table' || d.kind === 'desk' ? vpick(t('topVeneer'), 'topVeneer') : ''}
       </div>
       <label class="fld"><span>${t('carpNotes')}</span><textarea data-dk="notes" rows="2">${esc(d.notes || '')}</textarea></label>
+      <div class="seg fmtseg">${[['pdf', '📄 PDF'], ['html', '🌐 HTML']].map(([k, lb]) => `<button data-fmt="${k}" class="${(S.outFmt || 'pdf') === k ? 'on' : ''}">${lb}</button>`).join('')}</div>
       <div class="row"><button class="btn pri" data-a="carpToRoom">🛋 ${t('addToRoom')}</button><button class="btn pri" data-a="carpPdf">📄 ${t('carpPdf')}</button></div>
       <div id="cpOut"></div>
       <div class="box"><h4>🪚 ${t('cutList')}</h4><table class="res"><thead><tr><th>${t('part')}</th><th>${t('qty')}</th><th>L×W×T cm</th><th>${t('veneerT')}</th><th>${t('edgeBand')}</th></tr></thead><tbody>
@@ -1699,9 +1727,10 @@
     const out = $('#cpOut'); out.innerHTML = `<p class="muted">${t('generating')}</p>`;
     try {
       await new Promise(r => setTimeout(r, 30));
-      const blob = await window.Report.buildCarpenter(d, { S, t, vName, customVeneers: customVeneers() });
-      const name = (d.name || t('ck_' + d.kind)).replace(/[\\/:*?"<>|]+/g, '_') + ' - ' + t('forCarpenter') + '.pdf';
-      lastPdf = { blob, name };
+      const fmt = S.outFmt || 'pdf';
+      const blob = await window.Report.buildCarpenter(d, { S, t, vName, customVeneers: customVeneers(), format: fmt });
+      const name = (d.name || t('ck_' + d.kind)).replace(/[\\/:*?"<>|]+/g, '_') + ' - ' + t('forCarpenter') + '.' + fmt;
+      lastPdf = { blob, name, mime: fmt === 'html' ? 'text/html' : 'application/pdf' };
       out.innerHTML = `<p class="ok">✓ ${esc(name)} (${Math.round(blob.size / 1024)} KB)</p><div class="row"><button class="btn pri" data-a="sharePdf">↗ ${t('sharePdf')}</button><button class="btn" data-a="savePdf">⬇ ${t('savePdf')}</button></div>`;
     } catch (e) { console.error(e); out.innerHTML = `<p class="bad">Error: ${esc(e.message || e)}</p>`; }
   }
@@ -1881,7 +1910,8 @@
       <p class="muted small">${t('colColoredHint')}</p>
       ${o.furnImg !== false ? P.rooms.filter(r => o.rooms[r.id] !== false && (r.furniture || []).length).map(r => `<div class="furnpick"><b>${esc(r.name)}</b><div class="chips">${r.furniture.map(f => { const on = !(o.hideFurn || {})[f.id]; return `<button class="chip ${on ? 'on' : ''}" data-pdff="${f.id}">${on ? '✓' : '✕'} ${esc(f.name || f.type)}</button>`; }).join('')}</div></div>`).join('') : ''}
       <h4>${t('selectRooms')}</h4><div class="chips">${P.rooms.map(r => `<button class="chip ${o.rooms[r.id] !== false ? 'on' : ''}" data-pdfr="${r.id}">${esc(r.name)}</button>`).join('')}</div>
-      <div class="row end"><button class="btn pri big" data-a="makePdf" ${P.rooms.length ? '' : 'disabled'}>📄 ${t('makePdf')}</button></div>
+      <h4>💾 ${t('fileFormat')}</h4><div class="seg fmtseg">${[['pdf', '📄 PDF'], ['html', '🌐 HTML']].map(([k, lb]) => `<button data-fmt="${k}" class="${(S.outFmt || 'pdf') === k ? 'on' : ''}">${lb}</button>`).join('')}</div>
+      <div class="row end"><button class="btn pri big" data-a="makePdf" ${P.rooms.length ? '' : 'disabled'}>📄 ${t('makeFile')}</button></div>
       <div id="pdfOut"></div></div>`;
   }
   let lastPdf = null;
@@ -1889,9 +1919,10 @@
     const out = $('#pdfOut'); out.innerHTML = `<p class="muted">${t('generating')}</p>`;
     try {
       await new Promise(r => setTimeout(r, 30));
-      const blob = await window.Report.build(P, { S, t, pal: D.PAL.light, orderedOpenings, codesFor, typeLabel, resultsLines: Q.compute(P) });
-      const name = (P.name || 'MHM-Plan').replace(/[\\/:*?"<>|]+/g, '_') + '.pdf';
-      lastPdf = { blob, name };
+      const fmt = S.outFmt || 'pdf';
+      const blob = await window.Report.build(P, { S, t, pal: D.PAL.light, orderedOpenings, codesFor, typeLabel, resultsLines: Q.compute(P), format: fmt });
+      const name = (P.name || 'MHM-Plan').replace(/[\\/:*?"<>|]+/g, '_') + '.' + fmt;
+      lastPdf = { blob, name, mime: fmt === 'html' ? 'text/html' : 'application/pdf' };
       out.innerHTML = `<p class="ok">✓ ${esc(name)} (${Math.round(blob.size / 1024)} KB)</p><div class="row"><button class="btn pri" data-a="sharePdf">↗ ${t('sharePdf')}</button><button class="btn" data-a="savePdf">⬇ ${t('savePdf')}</button></div>`;
     } catch (e) { console.error(e); out.innerHTML = `<p class="bad">Error: ${esc(e.message || e)}</p>`; }
   }
@@ -1904,6 +1935,71 @@
     const f = new File([blob], name, { type: mime });
     if (navigator.canShare && navigator.canShare({ files: [f] })) { await navigator.share({ files: [f], title: name }); return; }
     saveFile(blob, name);
+  }
+  const stamp = () => { const d = new Date(), z = n => String(n).padStart(2, '0'); return d.getFullYear() + z(d.getMonth() + 1) + z(d.getDate()) + '-' + z(d.getHours()) + z(d.getMinutes()); };
+  // every exported picture/file: the user picks — keep it on the device, or share it (WhatsApp, Drive…)
+  function saveOrShare(blob, name, mime) {
+    const url = URL.createObjectURL(blob), img = mime.startsWith('image/');
+    sheet(name, `${img ? `<img class="snapprev" src="${url}">` : ''}<p class="muted small">${Math.round(blob.size / 1024)} KB</p>
+      <div class="row"><button class="btn pri" id="ssSave">💾 ${t('saveDevice')}</button><button class="btn pri" id="ssShare">↗ ${t('shareIt')}</button></div>`, (b, close) => {
+      $('#ssSave', b).onclick = () => { close(); saveFile(blob, name); };
+      $('#ssShare', b).onclick = () => { close(); shareFile(blob, name, mime).catch(err => toast(String(err.message || err))); };
+    }, { onClose: () => setTimeout(() => URL.revokeObjectURL(url), 2000) });
+  }
+  // the plan as a sharp picture (current view: plan or ceiling), white background
+  function planImage() {
+    const rooms = P.rooms; const w = 2000, h = 1500, c = document.createElement('canvas'); c.width = w; c.height = h; const ctx = c.getContext('2d');
+    ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, w, h);
+    const v = D.fitView(rooms, w, h, 120); D.drawGrid(ctx, v, w, h, D.PAL.light, S.grid || 10);
+    D.drawRooms(ctx, v, rooms, { pal: D.PAL.light, unit: S.unit, fontScale: 2.2, colColor: S.colColor, colMode: S.colMode, colSize: S.colSize, lights: lightsOn || ceilView, ceilingView: ceilView, opCodes: true, imgCache });
+    ctx.fillStyle = '#0f766e'; ctx.font = 'bold 34px system-ui'; ctx.fillText((P.name || '') + ' — MHM Plan', 30, 50);
+    return new Promise(res => c.toBlob(res, 'image/png'));
+  }
+  // ---- full backup: every project + library + settings in one file ----
+  function makeBackup() {
+    const set = Object.assign({}, S); delete set.apiKey;
+    const projects = index.map(x => LS.get('p.' + x.id, null)).filter(Boolean);
+    if (P && !projects.some(x => x.id === P.id)) projects.unshift(P); else { const i = projects.findIndex(x => x.id === P.id); if (i >= 0) projects[i] = P; }
+    return { app: 'MHM Plan', kind: 'backup', version: 1, created: new Date().toISOString(), settings: set, projects };
+  }
+  const backupBlob = () => new Blob([JSON.stringify(makeBackup())], { type: 'application/json' });
+  const backupName = () => 'MHM-Plan-backup-' + stamp() + '.json';
+  async function autoBackup(force) {
+    if (!(isNative && Filesystem)) return false;
+    try { await Filesystem.writeFile({ path: 'MHM Plan/Backups/MHM-Plan-auto-backup.json', directory: 'DOCUMENTS', data: await blobToB64(backupBlob()), recursive: true }); S.lastAutoBackup = Date.now(); LS.set('settings', S); if (force) toast('✓ ' + t('backupSaved') + ': Documents/MHM Plan/Backups'); return true; }
+    catch (e) { if (force) toast(t('backupFail') + ': ' + (e.message || e)); return false; }
+  }
+  function restoreBackup(data, mode) {
+    if (!data || data.kind !== 'backup' || !Array.isArray(data.projects)) throw new Error(t('notBackup'));
+    if (mode === 'replace') { index.forEach(x => LS.del('p.' + x.id)); index.length = 0; }
+    for (const raw of data.projects) { const p = migrate(raw); const i = index.findIndex(x => x.id === p.id); LS.set('p.' + p.id, p); if (i >= 0) index[i] = { id: p.id, name: p.name, updated: p.updated }; else index.push({ id: p.id, name: p.name, updated: p.updated }); }
+    LS.set('index', index);
+    if (data.settings) { const key = S.apiKey; const lib = S.library; Object.assign(S, data.settings, { apiKey: key });
+      if (mode !== 'replace') for (const k of Object.keys(lib || {})) { const ids = new Set((S.library[k] || []).map(x => x.id)); S.library[k] = (S.library[k] || []).concat((lib[k] || []).filter(x => !ids.has(x.id))); }
+      LS.set('settings', S); }
+    loadProject(data.projects[0] && data.projects[0].id); renderAll();
+  }
+  function backupSheet() {
+    const last = S.lastAutoBackup ? new Date(S.lastAutoBackup).toLocaleString(I18n.lang === 'ar' ? 'ar-JO' : 'en-GB') : '—';
+    sheet('🛟 ' + t('backupT'), `<p class="muted small">${t('backupIntro')}</p>
+      <div class="box"><h4>💾 ${t('backupMake')}</h4><p class="muted small">${index.length} ${t('projects')} · ${t('library')}</p>
+        <div class="row"><button class="btn pri" id="bkSave">📱 ${t('backupToPhone')}</button><button class="btn pri" id="bkShare">☁ ${t('backupShare')}</button></div>
+        <p class="muted small">${t('backupShareHint')}</p></div>
+      ${isNative ? `<div class="box"><label class="sw"><input type="checkbox" id="bkAuto" ${S.autoBackup !== false ? 'checked' : ''}><span><b>${t('autoBackup')}</b></span></label><p class="muted small">${t('autoBackupHint')} · ${t('lastBackup')}: ${last}</p></div>` : ''}
+      <div class="box"><h4>♻ ${t('backupRestore')}</h4><label class="btn">📂 ${t('chooseBackup')}<input type="file" accept=".json,application/json" id="bkFile" hidden></label>
+        <div id="bkRes"></div></div>`, (b, close) => {
+      $('#bkSave', b).onclick = async () => { const name = backupName(); if (isNative && Filesystem) { try { await Filesystem.writeFile({ path: 'MHM Plan/Backups/' + name, directory: 'DOCUMENTS', data: await blobToB64(backupBlob()), recursive: true }); toast('✓ ' + t('backupSaved') + ': Documents/MHM Plan/Backups/' + name, 4000); } catch (e) { toast(t('backupFail') + ': ' + (e.message || e)); } } else saveFile(backupBlob(), name); };
+      $('#bkShare', b).onclick = () => shareFile(backupBlob(), backupName(), 'application/json').catch(err => toast(String(err.message || err)));
+      const au = $('#bkAuto', b); if (au) au.onchange = () => { S.autoBackup = au.checked; LS.set('settings', S); if (au.checked) autoBackup(true); };
+      $('#bkFile', b).onchange = async e => {
+        const f = e.target.files[0]; if (!f) return; let data;
+        try { data = JSON.parse(await f.text()); if (data.kind !== 'backup') throw new Error(t('notBackup')); } catch (err) { $('#bkRes', b).innerHTML = `<p class="bad">${esc(err.message || err)}</p>`; return; }
+        $('#bkRes', b).innerHTML = `<p class="ok">✓ ${esc(f.name)} · ${data.projects.length} ${t('projects')} · ${esc((data.created || '').slice(0, 16).replace('T', ' '))}</p>
+          <div class="row"><button class="btn pri" id="bkMerge">➕ ${t('restoreMerge')}</button><button class="btn danger" id="bkRepl">⚠ ${t('restoreReplace')}</button></div>`;
+        $('#bkMerge', b).onclick = () => { try { restoreBackup(data, 'merge'); close(); toast('✓ ' + t('restored')); } catch (err) { toast(String(err.message || err)); } };
+        $('#bkRepl', b).onclick = () => { if (!confirm(t('restoreReplaceQ'))) return; try { restoreBackup(data, 'replace'); close(); toast('✓ ' + t('restored')); } catch (err) { toast(String(err.message || err)); } };
+      };
+    }, { wide: true });
   }
   async function saveFile(blob, name) {
     if (isNative && Filesystem) {
@@ -1935,12 +2031,12 @@
       <div class="g2">${lenField(t('winW'), S.winW, 'id="sWW"')}${lenField(t('winH'), S.winH, 'id="sWH"')}${lenField(t('winSill'), S.winSill, 'id="sWS"')}${lenField(t('doorW'), S.doorW, 'id="sDW"')}${lenField(t('doorH'), S.doorH, 'id="sDH"')}</div>
       <h4>${t('aiSection')}</h4>
       <label class="fld"><span>${t('apiKey')}</span><input id="sKey" type="password" autocomplete="off" value="${esc(S.apiKey || '')}" placeholder="sk-ant-…"></label>
-      <div class="row"><button class="btn" id="sLib">📚 ${t('library')}</button></div>
+      <div class="row"><button class="btn" id="sLib">📚 ${t('library')}</button><button class="btn pri" id="sBak">🛟 ${t('backupT')}</button></div>
       <h4>${t('roomTypes')}</h4>
       <div class="chips" id="sTypes">${typesHtml()}</div>
       <div class="row"><input id="sTypeIn" class="grow" placeholder="${t('typeName')}"><button class="btn" id="sTypeAdd">＋ ${t('addType')}</button></div>
       <div class="row end"><button class="btn" data-close>${t('cancel')}</button><button class="btn pri" id="sOk">${t('save')}</button></div>
-      <p class="muted center">MHM Plan v2.4.0</p>`, (b, close) => {
+      <p class="muted center">MHM Plan v2.5.0</p>`, (b, close) => {
       let col = S.colColor; const types = clone(S.types || []);
       const setCol = c => { col = c; $('#sColC', b).value = c; $$('.swatch', b).forEach(x => x.classList.toggle('on', x.dataset.c === c)); };
       $$('.swatch', b).forEach(x => x.onclick = () => setCol(x.dataset.c));
@@ -1949,6 +2045,7 @@
       $('#sTypes', b).onclick = e => { const d = e.target.closest('[data-deltype]'); if (d) { const i = types.findIndex(x => x.id === d.dataset.deltype); types.splice(i, 1); drawTypes(); } };
       $('#sTypeAdd', b).onclick = () => { const v = $('#sTypeIn', b).value.trim(); if (!v) return; types.push({ id: 'c_' + uid(), name: v }); $('#sTypeIn', b).value = ''; drawTypes(); };
       $('#sLib', b).onclick = () => { close(); librarySheet('tiles'); };
+      $('#sBak', b).onclick = () => { close(); backupSheet(); };
       $('#sOk', b).onclick = () => {
         const L = id => G.parseLen($(id, b).value, $('#sIn', b).value);
         S.lang = $('#sLang', b).value; S.theme = $('#sTheme', b).value; S.inputMode = $('#sIn', b).value; S.unit = $('#sUnit', b).value;
@@ -1965,7 +2062,7 @@
     const list = () => index.slice().sort((a, b) => b.updated - a.updated).map(p => `<div class="proj ${p.id === P.id ? 'cur' : ''}"><button class="pname" data-p="open" data-id="${p.id}"><b>${esc(p.name)}</b><small>${new Date(p.updated).toLocaleString()}</small></button>
       <button class="tb" data-p="rename" data-id="${p.id}">✎</button><button class="tb" data-p="dup" data-id="${p.id}">⧉</button><button class="tb danger" data-p="del" data-id="${p.id}">🗑</button></div>`).join('');
     sheet(t('projects'), `<div class="row"><button class="btn pri" data-p="new">＋ ${t('newProject')}</button><button class="btn" data-p="export">⬇ ${t('exportJson')}</button>
-      <label class="btn">⬆ ${t('importJson')}<input type="file" accept=".json,.mhmplan,application/json" id="impF" hidden></label></div><div id="plist">${list()}</div>`, (b, close) => {
+      <label class="btn">⬆ ${t('importJson')}<input type="file" accept=".json,.mhmplan,application/json" id="impF" hidden></label><button class="btn pri" id="bakB">🛟 ${t('backupT')}</button></div><div id="plist">${list()}</div>`, (b, close) => {
       b.addEventListener('click', e => {
         const el = e.target.closest('[data-p]'); if (!el) return; const id = el.dataset.id, a = el.dataset.p;
         if (a === 'new') { ask(t('newProject'), t('project'), t('untitled'), name => { const np = newProject(name); LS.set('p.' + np.id, np); index.unshift({ id: np.id, name: np.name, updated: np.updated }); LS.set('index', index); loadProject(np.id); close(); go('plan'); }); }
@@ -1975,9 +2072,10 @@
         if (a === 'del') { if (!confirm(t('confirmDelete'))) return; LS.del('p.' + id); index = index.filter(x => x.id !== id); LS.set('index', index); if (id === P.id) { loadProject(index[0] ? index[0].id : null); } $('#plist', b).innerHTML = list(); renderAll(); }
         if (a === 'export') { const blob = new Blob([JSON.stringify(P, null, 1)], { type: 'application/json' }); saveFile(blob, (P.name || 'project').replace(/[\\/:*?"<>|]+/g, '_') + '.mhmplan.json'); }
       });
+      $('#bakB', b).onclick = () => { close(); backupSheet(); };
       $('#impF', b).onchange = async e => {
         const f = e.target.files[0]; if (!f) return;
-        try { const p = migrate(JSON.parse(await f.text())); p.id = uid(); p.updated = Date.now(); LS.set('p.' + p.id, p); index.unshift({ id: p.id, name: p.name, updated: p.updated }); LS.set('index', index); loadProject(p.id); toast(t('imported')); close(); go('plan'); }
+        try { const raw = JSON.parse(await f.text()); if (raw && raw.kind === 'backup') { restoreBackup(raw, 'merge'); close(); toast('✓ ' + t('restored')); return; } const p = migrate(raw); p.id = uid(); p.updated = Date.now(); LS.set('p.' + p.id, p); index.unshift({ id: p.id, name: p.name, updated: p.updated }); LS.set('index', index); loadProject(p.id); toast(t('imported')); close(); go('plan'); }
         catch (err) { toast(t('invalid')); }
       };
     });
@@ -2053,7 +2151,8 @@
         case 'addOp': openingForm(room(roomView), +a.dataset.w, a.dataset.kind, null); break;
         case 'editOp': { const rr = room(roomView); const op = rr.openings.find(o => o.id === a.dataset.op); openingForm(rr, op.wall, op.kind, op); break; }
         case 'delOp': { const rr = room(roomView); if (confirm(t('delete') + '?')) commit(() => { rr.openings = rr.openings.filter(o => o.id !== a.dataset.op); }); break; }
-        case 'v3snap': if (window.View3D) window.View3D.renderer && fetch(window.View3D.snapshotView()).then(r2 => r2.blob()).then(bl => shareFile(bl, (P.name || '3d') + '-3D.jpg', 'image/jpeg')); break;
+        case 'v3snap': if (window.View3D && window.View3D.renderer) fetch(window.View3D.snapshotView()).then(r2 => r2.blob()).then(bl => saveOrShare(bl, (P.name || '3d') + '-3D-' + stamp() + '.jpg', 'image/jpeg')); break;
+        case 'planSnap': planImage().then(bl => saveOrShare(bl, (P.name || 'plan') + (ceilView ? '-ceiling-' : '-plan-') + stamp() + '.png', 'image/png')); break;
         case 'saveCalcDef': { const c = clone(P.calc); Object.keys(c).forEach(k => { if (c[k] && c[k].sel) c[k].sel = {}; }); S.calcDefaults = c; LS.set('settings', S); toast(t('defaultsSaved')); break; }
         case 'resetCalc': if (confirm(t('resetDefaults') + '?')) { P.calc = Q.defaults(); S.calcDefaults = null; LS.set('settings', S); saveProject(); renderQty(); } break;
         case 'makePdf': makePdf(); break;
@@ -2066,7 +2165,7 @@
         case 'addSec': { const d = designs().find(x => x.id === carpView); d.sections.push({ w: 0, shelves: 2, drawers: 0, hang: false, door: d.doorType === 'none' ? 'none' : 'hinged', doors: 1, drawerH: 18 }); saveDesigns(); renderCarp(); break; }
         case 'carpPdf': carpPdf(designs().find(x => x.id === carpView)); break;
         case 'carpToRoom': carpToRoom(designs().find(x => x.id === carpView)); break;
-        case 'sharePdf': if (lastPdf) shareFile(lastPdf.blob, lastPdf.name, 'application/pdf').catch(err => toast(String(err.message || err))); break;
+        case 'sharePdf': if (lastPdf) shareFile(lastPdf.blob, lastPdf.name, lastPdf.mime || 'application/pdf').catch(err => toast(String(err.message || err))); break;
         case 'savePdf': if (lastPdf) saveFile(lastPdf.blob, lastPdf.name); break;
       }
       return;
@@ -2085,6 +2184,8 @@
       const cb = e.target.closest('[data-cllib]'); if (cb) { commit(() => { rv.cladding.libId = cb.dataset.cllib; const it = S.library.cladding.find(x => x.id === cb.dataset.cllib); if (it && it.price) rv.cladding.price = it.price; }); return; }
       const cd = e.target.closest('[data-cdes]'); if (cd) { commit(() => { rv.ceiling.design = cd.dataset.cdes; if (cd.dataset.cdes !== 'none' && rv.lights.strip.on) rv.lights.strip.offset = rv.ceiling.width; }); return; }
       const lc = e.target.closest('[data-lc]'); if (lc) { const [w, v] = lc.dataset.lc.split('|'); commit(() => { rv.lights[w].color = v; }); return; }
+      const skc = e.target.closest('[data-skipc]'); if (skc) { commit(() => { const a2 = rv.lights.spots.skipCorners = rv.lights.spots.skipCorners || []; const k = skc.dataset.skipc, i = a2.indexOf(k); if (i >= 0) a2.splice(i, 1); else a2.push(k); }); return; }
+      const ptp = e.target.closest('[data-ptype]'); if (ptp) { commit(() => { rv.lights.profile.type = ptp.dataset.ptype; rv.lights.profile.on = true; }); return; }
       const pf = e.target.closest('[data-prof]'); if (pf) { commit(() => { rv.lights.strip.profile = pf.dataset.prof; }); if (pf.dataset.prof === 'custom' && !(rv.lights.strip.custom || []).length) drawProfileSheet(rv); return; }
     }
     const pt = e.target.closest('[data-paint]'); if (pt && roomView) { const rr = room(roomView); commit(() => { rr.wallColor = pt.dataset.paint; }); return; }
@@ -2095,6 +2196,7 @@
     const rsa = e.target.closest('[data-rs]'); if (rsa) { P.rooms.forEach(r => { Q.sel(P.calc, rsa.dataset.rs, r).on = rsa.dataset.v === '1'; }); renderQty(); return; }
     const seg = e.target.closest('[data-qseg] button'); if (seg) { setPath(P.calc, seg.parentElement.dataset.qseg, seg.dataset.v); renderQty(); return; }
     const pc = e.target.closest('[data-pdfc]'); if (pc) { const k = pc.dataset.pdfc; P.pdf[k] = k === 'furnImg' ? P.pdf[k] === false : !P.pdf[k]; saveProject(); renderReport(); return; }
+    const fm = e.target.closest('[data-fmt]'); if (fm) { S.outFmt = fm.dataset.fmt; LS.set('settings', S); $$('[data-fmt]').forEach(x => x.classList.toggle('on', x.dataset.fmt === S.outFmt)); return; }
     const pff = e.target.closest('[data-pdff]'); if (pff) { P.pdf.hideFurn = P.pdf.hideFurn || {}; const id = pff.dataset.pdff; if (P.pdf.hideFurn[id]) delete P.pdf.hideFurn[id]; else P.pdf.hideFurn[id] = true; saveProject(); renderReport(); return; }
     const pr = e.target.closest('[data-pdfr]'); if (pr) { P.pdf.rooms[pr.dataset.pdfr] = P.pdf.rooms[pr.dataset.pdfr] === false; saveProject(); renderReport(); return; }
   });
@@ -2154,6 +2256,7 @@
   // ---------------- boot ----------------
   window.App = { customVeneers: () => (S.library.veneers || []), orderedOpenings, codesFor, typeLabel, clampFurnId: (fid, x, y) => { for (const r of P.rooms) { const f = (r.furniture || []).find(q => q.id === fid); if (f) return clampFurn(r, f, x, y); } return { x, y }; }, _dbg: () => ({ drawHits, hits, view, drawPts }) };
   function boot() {
+    setTimeout(() => { if (isNative && S.autoBackup !== false && Date.now() - (S.lastAutoBackup || 0) > 86400000) autoBackup(false); }, 4000);
     const cur = LS.get('current', null);
     loadProject(index.find(x => x.id === cur) ? cur : (index[0] && index[0].id));
     const c = cv();

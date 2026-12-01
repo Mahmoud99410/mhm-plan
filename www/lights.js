@@ -5,9 +5,9 @@
 
   function defaults() {
     return {
-      spots: { on: false, where: 'auto', mode: 'count', count: 6, corners: false, cornerMargin: 40, rows: 2, cols: 3, perWall: 3, offset: 60, margin: 0, shape: 'round', size: 9, color: 'warm', codes: true, price: 0 },
+      spots: { on: false, where: 'auto', skipCorners: [], mode: 'count', count: 6, corners: false, cornerMargin: 40, rows: 2, cols: 3, perWall: 3, offset: 60, margin: 0, shape: 'round', size: 9, color: 'warm', codes: true, price: 0 },
       strip: { on: false, offset: 15, color: 'warm', profile: 'cove', price: 0, profilePrice: 0 },
-      profile: { on: false, where: 'gyp', inset: 8, offset: 30, width: 3, color: 'cool' },
+      profile: { on: false, type: 'trimless16', where: 'gyp', inset: 8, offset: 30, width: 3, color: 'cool' },
     };
   }
 
@@ -50,7 +50,8 @@
     return out;
   }
   // n points spread evenly over a polygon (Lloyd relaxation on a fine sample), at least `margin` from its edges
-  function spread(poly, n, margin) {
+  function spread(poly, n, margin, fixed) {
+    fixed = fixed || [];
     const A = G.area(poly); if (n <= 0 || A <= 0) return [];
     const inner = margin > 0 ? G.offsetPoly(poly, -margin) : poly;
     const base = G.area(inner) > A * 0.2 ? inner : poly;
@@ -59,14 +60,14 @@
     for (let y = y0 + step / 2; y < y1; y += step) for (let x = x0 + step / 2; x < x1; x += step) if (G.pointInPoly({ x, y }, base)) cand.push({ x, y });
     if (!cand.length) return [G.centroid(poly)];
     // farthest-point start
-    const c0 = G.centroid(base); let seeds = [cand.reduce((b, p) => G.dist(p, c0) < G.dist(b, c0) ? p : b, cand[0])];
-    while (seeds.length < n) { let best = null, bd = -1; for (const p of cand) { const d = Math.min(...seeds.map(q => G.dist(p, q))); if (d > bd) { bd = d; best = p; } } seeds.push(best); }
+    const c0 = G.centroid(base), nf = fixed.length; let seeds = nf ? fixed.slice() : [cand.reduce((b, p) => G.dist(p, c0) < G.dist(b, c0) ? p : b, cand[0])];
+    while (seeds.length < n + nf) { let best = null, bd = -1; for (const p of cand) { const d = Math.min(...seeds.map(q => G.dist(p, q))); if (d > bd) { bd = d; best = p; } } seeds.push(best); }
     for (let it = 0; it < 40; it++) {
       const acc = seeds.map(() => ({ x: 0, y: 0, n: 0 }));
       for (const p of cand) { let bi = 0, bd = Infinity; seeds.forEach((q, i) => { const d = (p.x - q.x) ** 2 + (p.y - q.y) ** 2; if (d < bd) { bd = d; bi = i; } }); acc[bi].x += p.x; acc[bi].y += p.y; acc[bi].n++; }
-      seeds = seeds.map((q, i) => acc[i].n ? { x: acc[i].x / acc[i].n, y: acc[i].y / acc[i].n } : q);
+      seeds = seeds.map((q, i) => i < nf ? q : acc[i].n ? { x: acc[i].x / acc[i].n, y: acc[i].y / acc[i].n } : q);
     }
-    return seeds.map(q => G.pointInPoly(q, base) ? q : cand.reduce((b, p) => G.dist(p, q) < G.dist(b, q) ? p : b, cand[0]));
+    return seeds.slice(nf).map(q => G.pointInPoly(q, base) ? q : cand.reduce((b, p) => G.dist(p, q) < G.dist(b, q) ? p : b, cand[0]));
   }
   // rectilinear rooms (L, T, U…): cut into rectangles and give each its own even grid, so rows stay aligned
   function rectSplit(poly, room, n) {
@@ -93,6 +94,35 @@
     rects.forEach((r, i) => { if (!k[i]) return; const W = r.u1 - r.u0, H = r.v1 - r.v0, g = bestGrid(k[i], W, H);
       for (let a2 = 0; a2 < g.rows; a2++) for (let c = 0; c < g.cols; c++) out.push(f.toW(r.u0 + (c + 0.5) * W / g.cols, r.v0 + (a2 + 0.5) * H / g.rows)); });
     return out.map(p => ({ x: G.r2(p.x), y: G.r2(p.y) }));
+  }
+  // "spots in the corners" is a hard rule: one spot in every corner (each corner = a column), at the corner margin from both walls,
+  // unless the user excluded that corner; the remaining spots are laid out between them, measured from those corner spots
+  function cornerLayout(room, s, where, want, ds, holes) {
+    const m = Math.max(10, s.cornerMargin || 40), inner = G.offsetPoly(room.corners, -m), labels = room.labels || [];
+    const skip = new Set(s.skipCorners || []);
+    const cpts = []; inner.forEach((p, i) => { if (!skip.has(labels[i]) && G.pointInPoly(p, room.corners)) cpts.push({ x: G.r2(p.x), y: G.r2(p.y), corner: labels[i] || String(i + 1) }); });
+    let rest = Math.max(0, want - cpts.length), more = [];
+    if (rest && where === 'frame') {
+      const segs = inner.map((p, i) => [p, inner[(i + 1) % inner.length]]), P = segs.reduce((a, [p, q]) => a + G.dist(p, q), 0) || 1;
+      let k = segs.map(([p, q]) => Math.floor(rest * G.dist(p, q) / P)), left = rest - k.reduce((a, b) => a + b, 0);
+      const rem = segs.map(([p, q], i) => [rest * G.dist(p, q) / P - k[i], i]).sort((a, b) => b[0] - a[0]); for (let j = 0; j < left; j++) k[rem[j % rem.length][1]]++;
+      segs.forEach(([p, q], i) => { for (let j = 0; j < k[i]; j++) { const f = (j + 1) / (k[i] + 1); more.push({ x: G.r2(p.x + (q.x - p.x) * f), y: G.r2(p.y + (q.y - p.y) * f) }); } });
+    } else if (rest) {
+      const F = frame(room), rectLike = G.area(room.corners) > 0.97 * F.W * F.H && room.corners.length === 4;
+      let grid = null;
+      if (rectLike && (where === 'room' || where === 'auto')) { // whole grid with the corner spots as its corners
+        let best = null; for (const total of [want + (4 - cpts.length), want, want + (4 - cpts.length) + 1]) { for (let r = 2; r <= total; r++) { if (total % r) continue; const c = total / r; if (c < 2) continue; const e = Math.abs(Math.log(((F.W - 2 * m) / (c - 1)) / ((F.H - 2 * m) / (r - 1)))); if (!best || e < best.e) best = { r, c, e }; } if (best) break; }
+        if (best) { grid = []; for (let i = 0; i < best.r; i++) for (let j = 0; j < best.c; j++) { const edgeI = i === 0 || i === best.r - 1, edgeJ = j === 0 || j === best.c - 1; if (edgeI && edgeJ) continue; const p = F.toW(F.u0 + m + j * (F.W - 2 * m) / (best.c - 1), F.v0 + m + i * (F.H - 2 * m) / (best.r - 1)); grid.push({ x: G.r2(p.x), y: G.r2(p.y) }); } }
+      }
+      if (grid) more = grid;
+      else {
+        const isl = ds.slabs.find(x => !x.attached && !x.tablo && !x.beam);
+        const area = where === 'recess' && holes.length ? holes.reduce((a, h) => G.area(h) > G.area(a) ? h : a, holes[0]) : where === 'island' && isl ? isl.outer : room.corners;
+        more = spread(area, rest, area === room.corners ? m : 20, area === room.corners ? cpts : []).map(p => ({ x: G.r2(p.x), y: G.r2(p.y) }));
+      }
+    }
+    const pts = cpts.concat(more); pts.forEach((p, i) => { p.code = 'S' + (i + 1); });
+    return { pts, info: { mode: 'corners', count: pts.length, margin: m, corners: cpts.length, skipped: [...skip], where } };
   }
   // problems a technician would hit on site
   function check(room) {
@@ -133,6 +163,7 @@
     if (where === 'auto') where = holes.length && s.mode === 'count' ? 'frame' : 'room';
     if ((where === 'frame' || where === 'recess') && !holes.length) where = 'room';
     const want = s.mode === 'count' ? Math.max(1, Math.round(s.count || 1)) : Math.max(1, Math.round(s.rows)) * Math.max(1, Math.round(s.cols));
+    if (s.mode === 'count' && s.corners) return cornerLayout(room, s, where, want, ds, holes);
     if (where === 'frame') {
       // the spots run along the middle of the dropped band between the walls and the first cut-out
       const outerHoles = ds.slabs.filter(x => x.attached && !x.beam && x.outer === room.corners).flatMap(x => x.holes);

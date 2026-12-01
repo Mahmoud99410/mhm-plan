@@ -269,16 +269,16 @@
     }
     // ---- lighting (from each room's own lighting design) ----
     if (calc.lighting && calc.lighting.on) {
-      const li = calc.lighting; let n = 0, strip = 0, prof = 0, eng = 0; const per = [];
+      const li = calc.lighting; let n = 0, strip = 0, prof = 0, eng = 0, engLed = 0; const per = [];
       for (const r of indoor) {
         const sp = { pts: Lt.allSpots(r) }, st = Lt.strip(r);
-        n += sp.pts.length; if (st) { strip += st.length; prof += st.profileLength; } const pf = Lt.profile ? Lt.profile(r) : null; if (pf) eng += pf.length;
+        n += sp.pts.length; if (st) { strip += st.length; prof += st.profileLength; } const pf = Lt.profile ? Lt.profile(r) : null; if (pf) { eng += pf.length; engLed += pf.lines.reduce((a, l) => a + l.length * (l.lines || 1), 0); }
         if (sp.pts.length || st || pf) per.push({ room: r.name, spots: sp.pts.length, strip: st ? st.length / 100 : 0, profile: pf ? pf.length / 100 : 0 });
       }
       info.lighting = { per };
       if (n) lines.push(line('lighting', 'spotsCount', n, 'pc', li.spotPrice));
       if (strip) { lines.push(line('lighting', 'stripM', +(strip / 100).toFixed(2), 'm', li.stripPrice)); lines.push(line('lighting', 'lightProfileM', +(prof / 100).toFixed(2), 'm', li.profilePrice)); }
-      if (eng) { lines.push(line('lighting', 'engravedM', +(eng / 100).toFixed(2), 'm', li.engravedPrice || 0)); lines.push(line('lighting', 'engravedLedM', +(eng / 100).toFixed(2), 'm', li.engravedLedPrice || 0)); }
+      if (eng) { lines.push(line('lighting', 'engravedM', +(eng / 100).toFixed(2), 'm', li.engravedPrice || 0)); lines.push(line('lighting', 'engravedLedM', +(engLed / 100).toFixed(2), 'm', li.engravedLedPrice || 0)); }
     }
 
     const total = lines.reduce((s, l) => s + l.cost, 0);

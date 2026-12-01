@@ -221,17 +221,18 @@
         const s = r.lights.spots;
         doc.text('• ' + t('spots') + ': ' + sp.length + ' · ' + t('color') + ': ' + colTxt(s.color) + ' · ' + t('shapeL') + ': ' + t(s.shape) + ' · Ø ' + G.fmtNum(s.size) + ' cm', { size: 19, color: '#334155' });
         const info = Lt.spots(r).info;
+        if (info && info.mode === 'corners') doc.text('• ' + t('cornerSpots') + ': ' + info.corners + ' · ' + t('fromWall') + ' ' + G.fmtNum(info.margin) + ' cm' + (info.skipped.length ? ' · ' + t('exceptCorners') + ' ' + info.skipped.join(', ') : ''), { size: 19, color: '#334155' });
         if (info && info.mode === 'frame') doc.text('• ' + t('onGypBand') + ' · ' + t('fromWall') + ' ' + G.fmtNum(info.fromWall, 1) + ' cm · ' + t('gapBetween') + ' ≈ ' + G.fmtNum(info.gap, 1) + ' cm', { size: 19, color: '#334155' });
         { const ws = Lt.check(r); if (ws.length) { doc.text('⚠ ' + t('spotWarnTitle'), { size: 19, bold: true, color: '#b45309' }); ws.forEach(w => doc.text('   ' + w.code + ' — ' + t(w.key) + (w.v != null ? ' (' + G.fmtNum(w.v, 1) + ' cm)' : ''), { size: 17, color: '#b45309' })); } }
         if (info && info.mode === 'grid') doc.text('• ' + t('gapBetween') + ' ' + G.fmtNum(info.gapU, 1) + ' × ' + G.fmtNum(info.gapV, 1) + ' cm · ' + t('fromWall') + ' ' + G.fmtNum(info.edgeU, 1) + ' / ' + G.fmtNum(info.edgeV, 1) + ' cm', { size: 19, color: '#334155' });
         // gap to the nearest other spot
         const near = p => { let m = Infinity; for (const q of sp) if (q !== p) m = Math.min(m, G.dist(p, q)); return m; };
         doc.table([{ label: t('code'), w: 1.2 }, { label: t('fromWalls') + ' (cm)', w: 4, num: 1 }, { label: t('nearestSpot') + ' cm', w: 1.8, num: 1 }, { label: t('heightFloor'), w: 1.6, num: 1 }],
-          sp.map(p => [p.code || '', fw(r, p), isFinite(near(p)) ? G.fmtNum(near(p), 1) : '—', G.fmtNum(p.h || (Cl ? Cl.heightAt(r, p) : r.height), 1)]), { size: 17 });
+          sp.map(p => [(p.code || '') + (p.corner ? ' (' + p.corner + ')' : ''), fw(r, p), isFinite(near(p)) ? G.fmtNum(near(p), 1) : '—', G.fmtNum(p.h || (Cl ? Cl.heightAt(r, p) : r.height), 1)]), { size: 17 });
       }
       if (covs.length || profs.length) {
         const rows = covs.map(cv => [t('hiddenLight'), G.fmtNum(cv.length / 100, 2), colTxt(cv.color || r.lights.strip.color), cv.kind === 'cove' ? t('hidCove') : cv.kind === 'top' ? t('hidTop') : t('hidWall') + ' ' + G.fmtNum(r.lights.strip.offset || 15) + ' cm'])
-          .concat(profs.map(pf => [t('engravedProfile'), G.fmtNum(pf.length / 100, 2), colTxt(pf.color || r.lights.profile.color), (pf.src === 'gyp' ? t('insetGyp') + ' ' + G.fmtNum(r.lights.profile.inset || 8) + ' cm' : pf.src === 'wall' ? t('offsetWall') + ' ' + G.fmtNum(r.lights.profile.offset || 30) + ' cm' : pf.src === 'tablo' ? t('tablos') : t('ledLine') + (pf.closed ? '' : ' (' + t('openLine') + ')')) + ' · ' + t('slotWidth') + ' ' + G.fmtNum(pf.width || 3)]));
+          .concat(profs.map(pf => [t('engravedProfile'), G.fmtNum(pf.length / 100, 2), colTxt(pf.color || r.lights.profile.color), (pf.src === 'gyp' ? t('insetGyp') + ' ' + G.fmtNum(r.lights.profile.inset || 8) + ' cm' : pf.src === 'wall' ? t('offsetWall') + ' ' + G.fmtNum(r.lights.profile.offset || 30) + ' cm' : pf.src === 'tablo' ? t('tablos') : t('ledLine') + (pf.closed ? '' : ' (' + t('openLine') + ')')) + ' · ' + t('pt_' + (pf.type || 'trimless16')) + ' · ' + t('slotWidth') + ' ' + G.fmtNum(pf.width || 1.6) + (pf.lines > 1 ? ' · ×' + pf.lines : '')]));
         doc.table([{ label: 'LED', w: 2.4 }, { label: t('length') + ' m', w: 1.3, num: 1 }, { label: t('color'), w: 2, num: 1 }, { label: t('details'), w: 3.6, num: 1 }], rows, { size: 17 });
       }
     }
@@ -349,6 +350,20 @@
     }
 
     doc.finish(t);
+    return output(doc, ctx.format, P.name || t('reportTitle'), rtl);
+  }
+  // one set of pages → PDF or a self-contained HTML page (opens in any browser, prints like the PDF)
+  function output(doc, fmt, title, rtl) {
+    if (fmt === 'html') {
+      const esc = x => String(x).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+      const pages = doc.pages.map((c, i) => `<section class="pg"><img alt="${i + 1}" src="${c.toDataURL('image/jpeg', 0.88)}"></section>`).join('\n');
+      const html = `<!DOCTYPE html><html lang="${rtl ? 'ar' : 'en'}" dir="${rtl ? 'rtl' : 'ltr'}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title)}</title>
+<style>body{margin:0;background:#e2e8f0;font-family:system-ui,Tahoma,Arial,sans-serif}header{position:sticky;top:0;background:#0f766e;color:#fff;padding:10px 16px;display:flex;gap:12px;align-items:center;z-index:2}header b{flex:1}button{border:0;border-radius:8px;padding:8px 14px;background:#fff;color:#0f766e;font-weight:700}
+.pg{max-width:900px;margin:14px auto;background:#fff;box-shadow:0 2px 12px #0002}.pg img{display:block;width:100%;height:auto}@media print{header{display:none}body{background:#fff}.pg{margin:0;box-shadow:none;page-break-after:always;max-width:none}}</style></head>
+<body><header><b>${esc(title)} — MHM Plan</b><span>${doc.pages.length}</span><button onclick="print()">🖨</button></header>
+${pages}</body></html>`;
+      return new Blob([html], { type: 'text/html' });
+    }
     const { jsPDF } = root.jspdf;
     const pdf = new jsPDF({ unit: 'pt', format: 'a4', compress: true });
     doc.pages.forEach((c, i) => { if (i) pdf.addPage(); pdf.addImage(c.toDataURL('image/jpeg', 0.88), 'JPEG', 0, 0, 595.28, 841.89); });
@@ -417,9 +432,7 @@
     doc.table([{ label: t('material'), w: 3 }, { label: t('area'), w: 1.5, num: 1 }, { label: t('sheetsW') + ' 244×122', w: 1.8, num: 1 }], C.sheets(d).map(x => [x.material, G.fmtNum(x.area) + ' m²', String(x.sheets)]));
     if (d.notes) { doc.ensure(160); doc.heading(t('carpNotes'), 2); doc.text(d.notes, { size: 20 }); }
     doc.finish(t);
-    const { jsPDF } = root.jspdf; const pdf = new jsPDF({ unit: 'pt', format: 'a4', compress: true });
-    doc.pages.forEach((c, i) => { if (i) pdf.addPage(); pdf.addImage(c.toDataURL('image/jpeg', 0.9), 'JPEG', 0, 0, 595.28, 841.89); });
-    return pdf.output('blob');
+    return output(doc, ctx.format, title + ' — ' + t('forCarpenter'), rtl);
   }
   root.Report = { build, buildCarpenter };
 })(window);
