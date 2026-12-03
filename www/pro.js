@@ -39,7 +39,7 @@
     for (let j = 0; j < rows; j++) {
       const off = o.stagger && j % 2 ? o.L / 2 : 0, cols = Math.ceil((span + off) / o.L - 1e-6);
       for (let i = 0; i < cols; i++) {
-        let a0 = s0 - off + i * o.L, a1 = a0 + o.L; const b0 = c0 + j * o.W, b1 = b0 + o.W;
+        let a0 = o.fromEnd ? s0 + span + off - (i + 1) * o.L : s0 - off + i * o.L, a1 = a0 + o.L; const b0 = c0 + j * o.W, b1 = b0 + o.W;
         a0 = Math.max(a0, s0); a1 = Math.min(a1, s0 + span); const bb0 = b0, bb1 = Math.min(b1, c0 + cross);
         if (a1 - a0 < 0.5 || bb1 - bb0 < 0.5) continue;
         // sample the cell to see how much of it is inside the room
@@ -87,38 +87,97 @@
     return { o, A, pieces, full, cutSheets: sheets.length, sheets, strips, stripSheets: Math.ceil(stripSheets), underSheets: Math.ceil(underSheets), total, net, wastePct: total ? Math.max(0, 100 - net / (total * o.L * o.W) * 100) : 0 };
   }
 
-  // ---------- metal frame (main channels, furring, hangers, wall angle, studs) ----------
-  function metal(room, o) {
-    o = Object.assign({ mainGap: 120, furGap: 40, hangGap: 120, bar: 300, screwsPerBoard: 25, dir: 0, boards: 0 }, o || {});
-    const A = axes(room);
-    // boards run along `dir`; furring channels run across the boards' long side, mains run across the furring
+  // ---------- metal frame: omegas carry the boards; hangers hold the omegas (or the main channels in a two-level frame) ----------
+  const LIMITS = { furGap: [30, 60], mainGap: [60, 120], hangGap: [40, 120], bar: [200, 600] };
+  function checkMetal(o) {
+    const warn = [], fixed = Object.assign({}, o);
+    for (const k of Object.keys(LIMITS)) { const [lo, hi] = LIMITS[k]; if (!(fixed[k] >= lo && fixed[k] <= hi)) { warn.push({ k, lo, hi, was: fixed[k] }); fixed[k] = Math.min(hi, Math.max(lo, +fixed[k] || lo)); } }
+    if (fixed.furGap && 120 % fixed.furGap > 0.5 && 120 % fixed.furGap < fixed.furGap - 0.5) warn.push({ k: 'furGapBoard', was: fixed.furGap });
+    return { o: fixed, warn };
+  }
+  // cut every line from stock bars: whole bars first, then the leftovers packed together (first-fit decreasing), joints ≥ 10 cm overlap ignored
+  function packBars(lens, bar) {
+    const lines = lens.map(len => ({ len, full: Math.floor(len / bar + 1e-6), rem: len - Math.floor(len / bar + 1e-6) * bar }));
+    const rems = lines.map((l, i) => ({ i, r: l.rem })).filter(x => x.r > 1).sort((a, b) => b.r - a.r);
+    const bins = [];
+    for (const x of rems) { let bn = bins.find(b => b.left >= x.r); if (!bn) { bn = { left: bar, items: [] }; bins.push(bn); } bn.left -= x.r; bn.items.push(x); lines[x.i].bin = bins.indexOf(bn) + 1; }
+    const full = lines.reduce((t, l) => t + l.full, 0);
+    return { lines, bins, bars: full + bins.length, waste: bins.reduce((t, b) => t + b.left, 0) };
+  }
+  function metal(room, o0) {
+    const chk = checkMetal(Object.assign({ system: 'omega', mainGap: 120, furGap: 40, hangGap: 120, bar: 300, screwsPerBoard: 25, dir: 0, boards: 0 }, o0 || {}));
+    const o = chk.o, A = axes(room);
     const furAlong = o.dir ? 'u' : 'v', mainAlong = furAlong === 'u' ? 'v' : 'u';
     const lines = (along, gap, edge) => {
       const a0 = along === 'u' ? A.v0 : A.u0, a1 = along === 'u' ? A.v1 : A.u1, out = [];
       for (const at of evenly(a0, a1, gap, edge)) for (const [s, e] of cut(A.loc, along, at)) out.push({ at, s, e, len: e - s, along });
       return out;
     };
-    const fur = lines(furAlong, o.furGap, 5), mains = lines(mainAlong, o.mainGap, 30);
+    const two = o.system === 'twoLevel';
+    const fur = lines(furAlong, o.furGap, 5), mains = two ? lines(mainAlong, o.mainGap, 30) : [];
+    // hangers sit ON the profile that carries the load: on the omegas (direct system) or on the main channels (two-level)
     let hangers = 0; const hangPts = [];
-    for (const m of mains) for (const p of evenly(m.s, m.e, o.hangGap, Math.min(30, m.len / 2))) { hangers++; hangPts.push(m.along === 'u' ? A.toW(p, m.at) : A.toW(m.at, p)); }
+    for (const m of (two ? mains : fur)) for (const p of evenly(m.s, m.e, o.hangGap, Math.min(Math.max(15, o.hangGap / 3), m.len / 2))) { hangers++; hangPts.push(m.along === 'u' ? A.toW(p, m.at) : A.toW(m.at, p)); }
     let steps = 0; try { const ds = Cl().design(room); for (const sl of ds.slabs) if (sl.attached && !sl.beam) for (const h of sl.holes) steps += G.perimeter(h); else if (!sl.attached) steps += G.perimeter(sl.outer); } catch (e) { /* */ }
-    const perim = G.perimeter(room.corners);
-    const furLen = fur.reduce((t, l) => t + l.len, 0), mainLen = mains.reduce((t, l) => t + l.len, 0), angleLen = perim + 2 * steps;
-    const bars = len => Math.ceil(len / o.bar * 1.05);
-    const studs = Math.ceil(steps / 60);
+    const perim = G.perimeter(room.corners), angleLen = perim + 2 * steps;
+    const pf = packBars(fur.map(l => l.len), o.bar), pm = packBars(mains.map(l => l.len), o.bar), pa = packBars([perim].concat(steps ? [steps, steps] : []), o.bar);
     const seg = l => l.along === 'u' ? [A.toW(l.s, l.at), A.toW(l.e, l.at)] : [A.toW(l.at, l.s), A.toW(l.at, l.e)];
-    return {
-      o, fur: fur.map(seg), mains: mains.map(seg), hangPts,
-      lines: [
-        { key: 'mtMain', len: mainLen, bars: bars(mainLen), gap: o.mainGap },
-        { key: 'mtFurring', len: furLen, bars: bars(furLen), gap: o.furGap },
-        { key: 'mtAngle', len: angleLen, bars: bars(angleLen) },
-        { key: 'mtStuds', count: studs, note: steps ? Math.round(steps) : 0 },
-        { key: 'mtHangers', count: hangers, gap: o.hangGap },
-        { key: 'mtScrews', count: Math.ceil((o.boards || 0) * o.screwsPerBoard) },
-        { key: 'mtAnchors', count: hangers + Math.ceil(perim / 60) },
-      ],
-    };
+    const lab = (l, p) => ({ seg: seg(l), len: l.len, full: p.full, rem: p.rem, bin: p.bin });
+    const furLen = fur.reduce((t, l) => t + l.len, 0), mainLen = mains.reduce((t, l) => t + l.len, 0);
+    const out = [];
+    if (two) out.push({ key: 'mtMain', len: mainLen, bars: pm.bars, gap: o.mainGap, waste: pm.waste });
+    out.push({ key: 'mtOmega', len: furLen, bars: pf.bars, gap: o.furGap, waste: pf.waste, n: fur.length });
+    out.push({ key: 'mtAngle', len: angleLen, bars: pa.bars }, { key: 'mtStuds', count: Math.ceil(steps / 60) }, { key: 'mtHangers', count: hangers, gap: o.hangGap },
+      { key: 'mtScrews', count: Math.ceil((o.boards || 0) * o.screwsPerBoard) }, { key: 'mtAnchors', count: hangers + Math.ceil(perim / 60) });
+    return { o, warn: chk.warn, two, fur: fur.map((l, i) => lab(l, pf.lines[i])), mains: mains.map((l, i) => lab(l, pm.lines[i])), hangPts, bins: { omega: pf.bins, main: pm.bins }, lines: out };
+  }
+
+  // ---------- waste optimiser: try board lengths, directions, joint pattern and start wall ----------
+  function optimizeBoards(room, o0) {
+    const base = Object.assign({ W: 120, waste: 0 }, o0 || {}), Ls = [240, 250, 260, 270, 280, 300];
+    if (base.customL > 0 && !Ls.includes(+base.customL)) Ls.push(+base.customL);
+    const res = [];
+    for (const L of Ls) for (const dir of [0, 1]) for (const stagger of [true, false]) for (const fromEnd of [false, true]) {
+      const b = boards(room, Object.assign({}, base, { L, dir, stagger, fromEnd, waste: 0 }));
+      const tiny = b.pieces.filter(p => !p.full && Math.min(p.len, p.wid) < 15).length; // slivers are hard to fix
+      res.push({ L, dir, stagger, fromEnd, sheets: b.total, waste: b.wastePct, cuts: b.pieces.filter(p => !p.full).length, tiny, score: b.total * 100 + tiny * 15 + b.wastePct });
+    }
+    res.sort((a, b) => a.score - b.score);
+    const seen = new Set(); return res.filter(r => { const k = r.L + '|' + r.sheets + '|' + r.tiny; if (seen.has(k)) return false; seen.add(k); return true; }).slice(0, 4);
+  }
+
+  // ---------- floor tiles: lay-out, cuts, slivers; and the best start point ----------
+  function tiles(room, o) {
+    o = Object.assign({ L: 60, W: 60, grout: 0.3, rot: 0, offU: 0, offV: 0 }, o || {});
+    const A = axes(room), tw = (o.rot ? o.W : o.L) + o.grout, th = (o.rot ? o.L : o.W) + o.grout, inside = (u, v) => G.pointInPoly(A.toW(u, v), room.corners);
+    const u0 = A.u0 - ((o.offU % tw) + tw) % tw, v0 = A.v0 - ((o.offV % th) + th) % th, out = [];
+    for (let v = v0; v < A.v1 - 0.01; v += th) for (let u = u0; u < A.u1 - 0.01; u += tw) {
+      const a0 = Math.max(u, A.u0), a1 = Math.min(u + tw - o.grout, A.u1), b0 = Math.max(v, A.v0), b1 = Math.min(v + th - o.grout, A.v1); if (a1 - a0 < 0.3 || b1 - b0 < 0.3) continue;
+      const nx = 8, ny = 8; let n = 0; for (let x = 0; x < nx; x++) for (let y = 0; y < ny; y++) if (inside(a0 + (x + 0.5) * (a1 - a0) / nx, b0 + (y + 0.5) * (b1 - b0) / ny)) n++;
+      if (!n) continue;
+      const full = n === nx * ny && a1 - a0 > tw - o.grout - 0.3 && b1 - b0 > th - o.grout - 0.3;
+      out.push({ full, wu: a1 - a0, wv: b1 - b0, frac: n / (nx * ny), corners: [[a0, b0], [a1, b0], [a1, b1], [a0, b1]].map(([a, b]) => A.toW(a, b)) });
+    }
+    const cuts = out.filter(p => !p.full), tw0 = tw - o.grout, th0 = th - o.grout;
+    // two small cuts can come from one tile when both fit in it side by side
+    const small = cuts.filter(p => p.wu <= tw0 / 2 + 0.1 || p.wv <= th0 / 2 + 0.1).length, big = cuts.length - small;
+    const need = out.filter(p => p.full).length + big + Math.ceil(small / 2);
+    const slivers = cuts.filter(p => Math.min(p.wu < tw0 - 0.3 ? p.wu : 999, p.wv < th0 - 0.3 ? p.wv : 999) < 5).length;
+    return { o, A, pieces: out, full: out.length - cuts.length, cuts: cuts.length, need, slivers };
+  }
+  function optimizeTiles(room, o0) {
+    const o = Object.assign({ L: 60, W: 60, grout: 0.3 }, o0 || {}), A = axes(room), res = [];
+    for (const rot of o.L === o.W ? [0] : [0, 1]) {
+      const tw = (rot ? o.W : o.L) + o.grout, th = (rot ? o.L : o.W) + o.grout;
+      const cen = (span, t) => ((span % t) / 2 + t / 2) % t; // centred: equal cuts on both sides
+      const opts = [['wallStart', 0, 0], ['centred', cen(A.W, tw), cen(A.H, th)], ['halfShift', tw / 2, th / 2], ['centredU', cen(A.W, tw), 0], ['centredV', 0, cen(A.H, th)]];
+      for (const [k, offU, offV] of opts) { const r = tiles(room, Object.assign({}, o, { rot, offU: -offU, offV: -offV })); res.push({ k, rot, offU: -offU, offV: -offV, need: r.need, cuts: r.cuts, slivers: r.slivers, score: r.need * 10 + r.slivers * 25 }); }
+    }
+    res.sort((a, b) => a.score - b.score); return res;
+  }
+  function drawTiles(ctx, w, h, room, res, fs) {
+    fs = fs || 1; const V = frameView(room, w, h, 60 * fs), path = base(ctx, room, V, fs);
+    for (const p of res.pieces) { path(p.corners); const small = !p.full && Math.min(p.wu, p.wv) < 5; ctx.fillStyle = p.full ? 'rgba(203,213,225,.55)' : small ? 'rgba(239,68,68,.45)' : 'rgba(251,191,36,.4)'; ctx.fill(); ctx.strokeStyle = '#64748b'; ctx.lineWidth = 1 * fs; ctx.stroke(); }
   }
 
   // ---------- lighting circuits, loads and LED drivers ----------
@@ -172,8 +231,15 @@
   function drawMetal(ctx, w, h, room, res, fs) {
     fs = fs || 1; const V = frameView(room, w, h, 60 * fs); base(ctx, room, V, fs);
     const line = (seg, col, lw) => { ctx.beginPath(); const [a, b] = seg.map(V.X); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.strokeStyle = col; ctx.lineWidth = lw * fs; ctx.stroke(); };
-    res.fur.forEach(sg => line(sg, '#94a3b8', 2)); res.mains.forEach(sg => line(sg, '#2563eb', 4));
-    res.hangPts.forEach(p => { const [x, y] = V.X(p); ctx.beginPath(); ctx.arc(x, y, 5 * fs, 0, 7); ctx.fillStyle = '#dc2626'; ctx.fill(); });
+    const label = (l, col, k) => { // how many stock pieces this line uses
+      const [a, b] = l.seg.map(V.X), mx = a[0] + (b[0] - a[0]) * 0.5, my = a[1] + (b[1] - a[1]) * 0.5, txt = (l.full ? l.full + '×' + Math.round(res.o.bar) : '') + (l.rem > 1 ? (l.full ? '+' : '') + Math.round(l.rem) : '');
+      ctx.save(); ctx.translate(mx, my); const ang = Math.atan2(b[1] - a[1], b[0] - a[0]); ctx.rotate(Math.abs(ang) > Math.PI / 2 ? ang + Math.PI : ang);
+      ctx.font = `bold ${10 * fs}px system-ui`; const tw = ctx.measureText(txt).width + 8 * fs; ctx.fillStyle = '#fff'; ctx.fillRect(-tw / 2, -7 * fs + (k % 2 ? 9 * fs : -9 * fs), tw, 14 * fs);
+      ctx.fillStyle = col; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(txt, 0, k % 2 ? 9 * fs : -9 * fs); ctx.restore();
+    };
+    res.mains.forEach(l => line(l.seg, '#2563eb', 4)); res.fur.forEach(l => line(l.seg, res.two ? '#64748b' : '#0d9488', res.two ? 2 : 3));
+    res.hangPts.forEach(p => { const [x, y] = V.X(p); ctx.beginPath(); ctx.arc(x, y, 4.5 * fs, 0, 7); ctx.fillStyle = '#dc2626'; ctx.fill(); });
+    res.fur.forEach((l, k) => label(l, res.two ? '#334155' : '#0f766e', k)); res.mains.forEach((l, k) => label(l, '#1d4ed8', k));
   }
   function drawElectric(ctx, w, h, room, res, fs) {
     fs = fs || 1; const V = frameView(room, w, h, 60 * fs); base(ctx, room, V, fs);
@@ -189,6 +255,6 @@
     const [x, y] = V.X(res.sw); ctx.fillStyle = '#7c3aed'; ctx.fillRect(x - 9 * fs, y - 9 * fs, 18 * fs, 18 * fs); ctx.fillStyle = '#fff'; ctx.font = `bold ${10 * fs}px system-ui`; ctx.fillText('SW', x, y);
   }
 
-  const api = { axes, boards, metal, electric, drawBoards, drawMetal, drawElectric };
+  const api = { axes, boards, metal, packBars, checkMetal, optimizeBoards, tiles, optimizeTiles, drawTiles, electric, drawBoards, drawMetal, drawElectric };
   if (node) module.exports = api; else root.Pro = Object.assign(root.Pro || {}, api);
 })(typeof window !== 'undefined' ? window : globalThis);

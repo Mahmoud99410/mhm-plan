@@ -61,6 +61,32 @@
     if (!P) { P = newProject(); index.unshift({ id: P.id, name: P.name, updated: P.updated }); }
     LS.set('current', P.id); saveProject();
     undoStack = []; redoStack = []; sel = null; planFit = true;
+    if (!LS.get('save.' + P.id, null)) LS.set('save.' + P.id, P); // the last copy the user saved on purpose
+    dirty = false; updSaveBtn();
+  }
+  // ---- explicit save: everything is kept automatically, but "save" marks a version you can go back to ----
+  let dirty = false;
+  function updSaveBtn() { const b = document.getElementById('saveBtn'); if (b) { b.classList.toggle('dirty', dirty); b.title = dirty ? t('unsaved') : t('savedOk'); } }
+  function markDirty() { if (!dirty) { dirty = true; updSaveBtn(); } }
+  function manualSave(quiet) { saveProject(); LS.set('save.' + P.id, P); dirty = false; updSaveBtn(); if (!quiet) toast('💾 ' + t('savedOk')); }
+  function discardChanges() { const s0 = LS.get('save.' + P.id, null); if (s0) { LS.set('p.' + P.id, s0); P = migrate(s0); } dirty = false; updSaveBtn(); renderAll(); }
+  // Android back: close what's open first, step back through the app, ask before leaving
+  let lastBack = 0;
+  function onBack() {
+    const wraps = $$('.sheet-wrap'); if (wraps.length) { const w = wraps[wraps.length - 1], x = w.querySelector('.sheet-h [data-close]'); if (x) x.click(); else w.remove(); return; }
+    if (mode === 'draw') { mode = 'select'; drawPts = []; preview = null; drawKind = 'room'; renderPlanUI(); drawPlan(); return; }
+    if (tab === 'rooms' && roomView) { roomView = null; renderAll(); return; }
+    if (tab === 'carp' && carpView) { carpView = null; renderCarp(); return; }
+    if (tab !== 'plan') { go('plan'); return; }
+    const exit = () => { try { window.Capacitor.Plugins.App.exitApp(); } catch (e) { /* web */ } };
+    if (!dirty && Date.now() - lastBack < 2000) { exit(); return; }
+    lastBack = Date.now();
+    if (!dirty) { sheet('🚪 ' + t('exitApp'), `<p>${t('exitQ')}</p><p class="muted small">${t('pressBackAgain')}</p><div class="row end"><button class="btn" data-close>${t('cancel')}</button><button class="btn danger" id="exYes">${t('exitBtn')}</button></div>`, (b) => { $('#exYes', b).onclick = exit; }); return; }
+    sheet('💾 ' + t('unsaved'), `<p>${t('unsavedQ')}</p><div class="col">
+      <button class="btn pri" id="exSave">💾 ${t('saveExit')}</button><button class="btn danger" id="exDrop">✕ ${t('exitNoSave')}</button><button class="btn" data-close>${t('cancel')}</button></div>`, (b, close) => {
+      $('#exSave', b).onclick = () => { manualSave(true); close(); exit(); };
+      $('#exDrop', b).onclick = () => { if (!confirm(t('exitNoSaveQ'))) return; discardChanges(); close(); exit(); };
+    });
   }
   let saveTimer = 0;
   function saveProject() {
@@ -76,7 +102,7 @@
   const warnKey = () => { try { return P.rooms.map(r => r.lights && r.lights.spots && r.lights.spots.on ? r.name + ':' + window.Lights.check(r).map(w => w.code + w.key).join(',') : '').join('|'); } catch (e) { return ''; } };
   function commit(fn) {
     if (P.locked) { toast('🔒 ' + t('lockedMsg')); renderAll(); return; }
-    const w0 = warnKey(); undoStack.push(snap()); if (undoStack.length > 100) undoStack.shift(); redoStack = []; fn(); saveProject(); renderAll();
+    const w0 = warnKey(); undoStack.push(snap()); if (undoStack.length > 100) undoStack.shift(); redoStack = []; fn(); saveProject(); markDirty(); renderAll();
     const w1 = warnKey(); if (w1 !== w0) { const bad = P.rooms.map(r => [r, r.lights && r.lights.spots && r.lights.spots.on ? window.Lights.check(r) : []]).filter(([, w]) => w.length); if (bad.length) toast('⚠ ' + bad.map(([r, w]) => r.name + ': ' + w.length + ' ' + t('spotWarnShort')).join(' · '), 4500); }
   }
   function undo() { if (!undoStack.length) return; redoStack.push(snap()); Object.assign(P, JSON.parse(undoStack.pop())); fixSel(); saveProject(); renderAll(); }
@@ -355,7 +381,10 @@
     const hw = hitWall(w);
     if (hw) { gesture = { type: 'wallTap', s, hw }; return; }
     const hitRoom = [...P.rooms].reverse().find(rr => G.pointInPoly(w, rr.corners));
-    if (hitRoom) { sel = hitRoom.id; gesture = { type: 'room', s, w0: w, orig: clone(hitRoom.corners), before: snap(), moved: false }; renderPlanUI(); return; }
+    if (hitRoom) {
+      if (sel !== hitRoom.id) { sel = hitRoom.id; renderPlanUI(); gesture = { type: 'pan', s, v: Object.assign({}, view), moved: false }; return; } // first tap selects; dragging a selected room moves it
+      gesture = { type: 'room', s, w0: w, orig: clone(hitRoom.corners), origF: (hitRoom.furniture || []).map(f => ({ x: f.x, y: f.y })), origT: (hitRoom.ceilItems || []).map(it => ({ x: it.x, y: it.y })), origL: (hitRoom.ledLines || []).map(l => clone(l.pts)), before: snap(), moved: false }; renderPlanUI(); return;
+    }
     gesture = { type: 'pan', s, v: Object.assign({}, view), moved: false };
   }
   function onMove(e) {
@@ -377,7 +406,11 @@
     else if (g.type === 'room' && g.moved) {
       const r = room(sel); let dx = w.x - g.w0.x, dy = w.y - g.w0.y;
       if (snapOn) { dx = Math.round(dx / S.grid) * S.grid; dy = Math.round(dy / S.grid) * S.grid; }
-      r.corners = g.orig.map(p => ({ x: G.r2(p.x + dx), y: G.r2(p.y + dy) })); drawPlan();
+      r.corners = g.orig.map(p => ({ x: G.r2(p.x + dx), y: G.r2(p.y + dy) }));
+      (r.furniture || []).forEach((f, i) => { const o = g.origF[i]; if (o) { f.x = G.r2(o.x + dx); f.y = G.r2(o.y + dy); } });
+      (r.ceilItems || []).forEach((it, i) => { const o = g.origT[i]; if (o) { it.x = G.r2(o.x + dx); it.y = G.r2(o.y + dy); } });
+      (r.ledLines || []).forEach((l, i) => { const o = g.origL[i]; if (o) l.pts = o.map(p => ({ x: G.r2(p.x + dx), y: G.r2(p.y + dy) })); });
+      drawPlan();
     } else if (g.type === 'corner' && g.moved) {
       const r = room(sel), n = r.corners.length; const p = snapPoint(w).p;
       for (const nb of [r.corners[(g.k + n - 1) % n], r.corners[(g.k + 1) % n]]) { if (Math.abs(p.x - nb.x) * view.scale < 10) p.x = nb.x; if (Math.abs(p.y - nb.y) * view.scale < 10) p.y = nb.y; }
@@ -436,7 +469,7 @@
     } else if (g.type === 'tablo') {
       if (g.moved) { pushBefore(g.before); saveProject(); renderPlanUI(); } else tabloSheet(g.r, g.it);
     } else if (g.type === 'furn') {
-      if (g.moved) { pushBefore(g.before); saveProject(); renderPlanUI(); } else furnSheet(g.r, g.f);
+      if (g.moved) { bindWall(g.r, g.f); pushBefore(g.before); saveProject(); renderPlanUI(); } else furnSheet(g.r, g.f);
     } else if (g.type === 'labelTap') {
       const r = room(g.lh.roomId); sel = r.id;
       ask(t('cornerLabel'), t('cornerLabel'), r.labels[g.lh.i], v => { if (!v) return; commit(() => { r.labels[g.lh.i] = v.slice(0, 6); }); });
@@ -459,7 +492,7 @@
       });
     }, true);
   }
-  function pushBefore(before) { undoStack.push(before); redoStack = []; }
+  function pushBefore(before) { undoStack.push(before); redoStack = []; markDirty(); }
   function onWheel(e) {
     e.preventDefault(); const s = local(e), k = Math.exp(-e.deltaY * 0.0015), wm = D.toW(view, s);
     const sc = Math.max(0.02, Math.min(20, view.scale * k)); view = { scale: sc, ox: s.x - wm.x * sc, oy: s.y + wm.y * sc }; drawPlan();
@@ -694,9 +727,11 @@
   const PAINTS = [['#ffffff', 'Pure white'], ['#f5f0e6', 'Off white'], ['#efe6d2', 'Ivory'], ['#e8dcc4', 'Beige'], ['#d9c8a9', 'Sand'], ['#c8b79e', 'Latte'],
     ['#d6d3d1', 'Light grey'], ['#a8a29e', 'Warm grey'], ['#78716c', 'Stone'], ['#cbd5e1', 'Cloud blue'], ['#93c5fd', 'Sky'], ['#1e3a8a', 'Navy'],
     ['#bbf7d0', 'Mint'], ['#86efac', 'Pistachio'], ['#3f6212', 'Olive'], ['#fecaca', 'Blush'], ['#f9a8d4', 'Pink'], ['#fde68a', 'Butter'], ['#fdba74', 'Peach'], ['#7c2d12', 'Brick']];
+  // per-type options shown in the furniture form (doors, drawers, lamp…)
+  const FURN_OPT_DEF = { wardrobe: { doors: 3, doorType: 'hinged', drawers: 0 }, nightstand: { drawers: 2, lamp: false }, dresser: { drawers: 4, mirror: true }, chestDrawers: { drawers: 5 }, bookshelf: { shelves: 5, doors: 0 }, tvUnit: { drawers: 2, doors: 2 }, kitchenBase: { doors: 1, drawers: 0 }, wallCabinet: { doors: 1 } };
   const FURN_PRESETS = [
     // [type, w, d, h, color, z, cat]
-    ['bedDouble', 160, 200, 50, '#c4a484', 0, 'bed'], ['bedSingle', 90, 190, 50, '#c4a484', 0, 'bed'], ['wardrobe', 200, 60, 240, '#8b5e3c', 0, 'bed'], ['nightstand', 50, 40, 55, '#8b5e3c', 0, 'bed'],
+    ['bedDouble', 160, 200, 50, '#c4a484', 0, 'bed'], ['bedSingle', 90, 190, 50, '#c4a484', 0, 'bed'], ['wardrobe', 200, 60, 240, '#8b5e3c', 0, 'bed'], ['nightstand', 50, 40, 55, '#8b5e3c', 0, 'bed'], ['dresser', 120, 45, 80, '#8b5e3c', 0, 'bed'], ['chestDrawers', 90, 45, 110, '#8b5e3c', 0, 'bed'],
     ['sofa', 220, 90, 85, '#64748b', 0, 'living'], ['armchair', 90, 85, 85, '#64748b', 0, 'living'], ['coffeeTable', 110, 60, 45, '#78350f', 0, 'living'], ['tv', 140, 8, 80, '#0b0f17', 110, 'living'],
     ['tvWall', 300, 30, 260, '#f5f5f4', 0, 'living'], ['tvUnit', 180, 45, 50, '#334155', 0, 'living'], ['bookshelf', 100, 35, 200, '#a16207', 0, 'living'], ['plant', 50, 50, 120, '#15803d', 0, 'living'],
     ['rug', 200, 140, 1, '#9f1239', 0, 'living'], ['curtain', 200, 10, 260, '#e7e5e4', 0, 'living'],
@@ -854,6 +889,8 @@
       <div class="row"><button class="tb pri" data-a="addSock">＋ ${t('addSocket')}</button></div>
     </details>
     <details class="box" data-sec="furn" ${secOpen('furn', true)}><summary><b>🛋 ${t('furniture')}</b> ${r.furniture.length ? '· ' + r.furniture.length : ''}</summary>
+      ${(() => { const bad = r.outdoor && r.openArea ? [] : r.furniture.filter(f => !D.furnCorners(f).every(p => G.pointInPoly(p, G.offsetPoly(r.corners, 2)))); const ov = r.furniture.filter(f => solidFurn(f) && r.furniture.some(o => o.id !== f.id && solidFurn(o) && quadsOverlap(D.furnCorners(f), D.furnCorners(o))));
+        return bad.length || ov.length ? `<div class="warnbox">⚠ ${bad.length ? t('furnOutside') + ': <b>' + bad.map(f => esc(f.name)).join('، ') + '</b>' : ''} ${ov.length ? '<br>' + t('furnOverlap') + ': <b>' + ov.map(f => esc(f.name)).join('، ') + '</b>' : ''}<br><button class="tb pri" data-a="fixFurn">🧲 ${t('fixFurn')}</button></div>` : ''; })()}
       ${r.furniture.map(f => `<div class="op"><span class="swatch-mini" style="background:${esc(f.color)}"></span>${f.photo ? `<img class="fthumb" src="${f.photo}">` : ''}<b>${esc(f.name)}</b><span class="muted">${G.fmtNum(f.w)}×${G.fmtNum(f.d)}×${G.fmtNum(f.h)}${f.z ? ' ↑' + G.fmtNum(f.z) : ''}</span><span class="grow"></span>
         <button class="tb" data-a="editFurn" data-f="${f.id}">✎</button><button class="tb" data-a="rotFurn" data-f="${f.id}">⟳</button><button class="tb" data-a="dupFurn" data-f="${f.id}">⧉</button><button class="tb danger" data-a="delFurn" data-f="${f.id}">🗑</button></div>`).join('')}
       <div class="row"><button class="tb pri" data-a="addFurn">＋ ${t('addFurniture')}</button></div>
@@ -1066,15 +1103,54 @@
   function renumberSockets(r) { const k = {}; for (const so of r.sockets) { const p = so.kind.startsWith('switch') ? 'SW' : so.kind === 'tvPoint' ? 'TV' : so.kind === 'netPoint' ? 'NET' : so.kind === 'acPoint' ? 'AC' : so.kind === 'usb' ? 'USB' : 'P'; k[p] = (k[p] || 0) + 1; so.code = p + k[p]; } }
 
   // ---- furniture ----
-  function freeSpot(r, w, d) {
-    const f = window.Lights.frame(r), step = 10, pad = 2;
-    const boxes = (r.furniture || []).filter(x => !x.z).map(x => D.furnCorners(x));
-    const overlap = (A, B) => { const ax = A.map(p => p.x), ay = A.map(p => p.y), bx = B.map(p => p.x), by = B.map(p => p.y); return Math.min(...ax) < Math.max(...bx) && Math.max(...ax) > Math.min(...bx) && Math.min(...ay) < Math.max(...by) && Math.max(...ay) > Math.min(...by); };
-    for (let v = f.v0 + d / 2 + pad; v <= f.v1 - d / 2; v += step) for (let u = f.u0 + w / 2 + pad; u <= f.u1 - w / 2; u += step) {
-      const c = f.toW(u, v), P = D.furnCorners({ x: c.x, y: c.y, w, d, rot: 0 });
-      if (P.every(p => G.pointInPoly(p, r.corners)) && !boxes.some(B => overlap(P, B))) return { x: G.r2(c.x), y: G.r2(c.y) };
+  // furniture that occupies floor space (rugs, curtains, wall-mounted and items standing on others may overlap)
+  const SOFT_FURN = ['rug', 'curtain', 'tvWall', 'tv', 'laptop', 'monitor', 'plant', 'gardenLight', 'stairs'];
+  const solidFurn = f => !(f.z > 0) && !SOFT_FURN.includes(f.type);
+  // separating-axis test for two convex quads (rotated rectangles); tol shrinks them a little so touching is allowed
+  function quadsOverlap(A, B, tol) {
+    tol = tol == null ? 0.5 : tol;
+    for (const P of [A, B]) for (let i = 0; i < P.length; i++) {
+      const p = P[i], q = P[(i + 1) % P.length], nx = q.y - p.y, ny = p.x - q.x, L = Math.hypot(nx, ny) || 1;
+      const pa = A.map(v => (v.x * nx + v.y * ny) / L), pb = B.map(v => (v.x * nx + v.y * ny) / L);
+      if (Math.max(...pa) - tol <= Math.min(...pb) || Math.max(...pb) - tol <= Math.min(...pa)) return false;
     }
-    const c = G.centroid(r.corners); return { x: G.r2(c.x), y: G.r2(c.y) };
+    return true;
+  }
+  const hitsOther = (r, f, x, y) => solidFurn(f) && (r.furniture || []).some(o => o.id !== f.id && solidFurn(o) && quadsOverlap(D.furnCorners(Object.assign({}, f, { x, y })), D.furnCorners(o)));
+  // furniture placed against a wall: back to the wall, `gap` cm from it, `along` cm from the wall's first corner (or its last when fromEnd)
+  function wallPlace(r, wi, w, d, gap, along, fromEnd) {
+    const W = G.walls(r), wl = W[wi], ux = (wl.b.x - wl.a.x) / wl.length, uy = (wl.b.y - wl.a.y) / wl.length, o = G.outward(wl.a, wl.b), nx = -o.x, ny = -o.y;
+    const k = fromEnd ? wl.length - along - w / 2 : along + w / 2;
+    return { x: G.r2(wl.a.x + ux * k + nx * (gap + d / 2)), y: G.r2(wl.a.y + uy * k + ny * (gap + d / 2)), rot: Math.round(Math.atan2(nx, -ny) * 180 / Math.PI * 100) / 100 };
+  }
+  // after a drag: if the item's back is (almost) on a wall, remember that wall and its distances; otherwise it's free-standing
+  function bindWall(r, f) {
+    const W = G.walls(r); let best = null;
+    W.forEach((wl, i) => {
+      const p = wallPlace(r, i, f.w, f.d, 0, 0, false); if (Math.abs((((p.rot - (f.rot || 0)) % 360) + 360) % 360) > 1) return;
+      const ux = (wl.b.x - wl.a.x) / wl.length, uy = (wl.b.y - wl.a.y) / wl.length, o = G.outward(wl.a, wl.b);
+      const along = (f.x - wl.a.x) * ux + (f.y - wl.a.y) * uy - f.w / 2, gap = -((f.x - wl.a.x) * o.x + (f.y - wl.a.y) * o.y) - f.d / 2;
+      if (gap > -1 && gap < 15 && along > -1 && along + f.w < wl.length + 1 && (!best || gap < best.gap)) best = { wall: i, gap: G.r2(Math.max(0, gap)), along: G.r2(Math.max(0, along)) };
+    });
+    if (best) Object.assign(f, best, { fromEnd: false }); else Object.assign(f, { wall: null, gap: null, along: null });
+  }
+  // first free place: against a wall (longest walls first), away from doors, not on other furniture; else anywhere inside
+  function freeSpot(r, w, d, f0) {
+    const W = G.walls(r), probe = Object.assign({ id: '_probe', type: 'custom', z: 0 }, f0 || {}, { w, d });
+    const fits = (x, y, rot) => { const P = D.furnCorners(Object.assign({}, probe, { x, y, rot })); return P.every(p => G.pointInPoly(p, G.offsetPoly(r.corners, 0.5))) && !hitsOther(r, Object.assign({}, probe, { rot }), x, y); };
+    const doorBlock = (wi, a0, a1) => (r.openings || []).some(op => op.kind === 'door' && op.wall === wi && a0 < op.right + op.width + 10 && a1 > op.right - 10);
+    const order = W.map((x, i) => i).sort((i, j) => W[j].length - W[i].length);
+    for (const wi of order) {
+      if (W[wi].length < w) continue;
+      for (let a = 0; a <= W[wi].length - w; a += 5) {
+        if (doorBlock(wi, a, a + w)) continue;
+        const p = wallPlace(r, wi, w, d, 1, a, false);
+        if (fits(p.x, p.y, p.rot)) return Object.assign(p, { wall: wi, along: a, gap: 1 });
+      }
+    }
+    const fr = window.Lights.frame(r);
+    for (let v = fr.v0 + d / 2 + 2; v <= fr.v1 - d / 2; v += 10) for (let u = fr.u0 + w / 2 + 2; u <= fr.u1 - w / 2; u += 10) { const c = fr.toW(u, v); if (fits(c.x, c.y, 0)) return { x: G.r2(c.x), y: G.r2(c.y), rot: 0 }; }
+    const c = G.centroid(r.corners); toast('⚠ ' + t('noFreeSpot')); return { x: G.r2(c.x), y: G.r2(c.y), rot: 0 };
   }
   // distances from a furniture item to the room's sides (along the first wall = u, across = v)
   function furnDistances(r, f) {
@@ -1091,7 +1167,8 @@
     if (r.outdoor && r.openArea) return { x: nx, y: ny };
     const poly = G.offsetPoly(r.corners, 0.5), loose = G.offsetPoly(r.corners, 4);
     const inside = (x, y, P) => D.furnCorners(Object.assign({}, f, { x, y })).every(p => G.pointInPoly(p, P));
-    const ok = (x, y) => inside(x, y, poly);
+    const freeNow = !hitsOther(r, f, f.x, f.y); // an item already overlapping (old data) may be dragged out freely
+    const ok = (x, y) => inside(x, y, poly) && (!freeNow || !hitsOther(r, f, x, y));
     if (ok(nx, ny)) return { x: G.r2(nx), y: G.r2(ny) };
     if (!inside(f.x, f.y, loose)) return { x: G.r2(nx), y: G.r2(ny) }; // was really outside already: let the user bring it in
     const search = (x0, y0, x1, y1) => { let lo = 0, hi = 1; for (let i = 0; i < 14; i++) { const m = (lo + hi) / 2; if (ok(x0 + (x1 - x0) * m, y0 + (y1 - y0) * m)) lo = m; else hi = m; } return { x: x0 + (x1 - x0) * lo, y: y0 + (y1 - y0) * lo }; };
@@ -1109,13 +1186,15 @@
   }
   function addFurnitureQuick(r, preset) {
     const [type, w, d, h, color, z] = preset;
-    const pos = z ? (() => { const c = G.centroid(r.corners); return { x: G.r2(c.x), y: G.r2(c.y) }; })() : freeSpot(r, w, d);
-    const f = { id: uid(), type, name: t('f_' + type), w, d, h, z: z || 0, color, photo: '', x: pos.x, y: pos.y, rot: 0 };
+    const soft = z || SOFT_FURN.includes(type) || ['rug', 'diningTable', 'coffeeTable', 'chair', 'officeChair'].includes(type);
+    const pos = soft ? (() => { const c = G.centroid(r.corners); return { x: G.r2(c.x), y: G.r2(c.y), rot: 0 }; })() : freeSpot(r, w, d, { type });
+    const f = { id: uid(), type, name: t('f_' + type), w, d, h, z: z || 0, color, photo: '', x: pos.x, y: pos.y, rot: pos.rot || 0, opt: Object.assign({}, FURN_OPT_DEF[type] || {}) };
+    if (pos.wall != null) Object.assign(f, { wall: pos.wall, gap: pos.gap, along: pos.along });
     if (STAIR_PRESET[type]) {
       const shape = STAIR_PRESET[type]; f.type = 'stairs';
       f.stair = Object.assign(window.Stairs.defaults(), { shape }, shape === 'entrance' ? { steps: 3, rise: 15, run: 40, width: 180, material: 'marble' } : shape === 'spiral' ? { width: 90, steps: 16 } : {});
       const L = window.Stairs.layout(f.stair); f.w = G.r2(L.w); f.d = G.r2(L.d); f.h = G.r2(L.h);
-      const p2 = freeSpot(r, f.w, f.d); f.x = p2.x; f.y = p2.y;
+      const p2 = freeSpot(r, f.w, f.d, { type: 'stairs' }); f.x = p2.x; f.y = p2.y; f.rot = p2.rot || 0;
     }
     commit(() => { r.furniture.push(f); sel = r.id; selFurn = f.id; });
     toast('✓ ' + f.name); return f;
@@ -1125,7 +1204,8 @@
     sheet(t('addFurniture') + ' — ' + r.name, `<p class="muted small">${t('pickPresetQuick')}</p>
       ${cats.map(c => `<h4>${t('fc_' + c)}</h4><div class="fgrid">${FURN_PRESETS.filter(p => p[6] === c).map(p => `<button class="fpre" data-pre="${p[0]}"><span class="fico">${FURN_ICON[p[0]] || '▭'}</span>${t('f_' + p[0])}<small>${p[1]}×${p[2]}</small></button>`).join('')}</div>`).join('')}
       ${(S.library.furniture || []).length ? `<h4>📚 ${t('library')}</h4><div class="fgrid">${S.library.furniture.map(x => `<button class="fpre" data-libf="${x.id}">${x.photo ? `<img src="${x.photo}">` : `<span style="background:${x.color}"></span>`}${esc(x.name)}<small>${G.fmtNum(x.w)}×${G.fmtNum(x.d)}</small></button>`).join('')}</div>` : ''}
-      <div class="row"><button class="btn" id="fuCustom">＋ ${t('customItem')}</button><button class="btn" id="fuPhoto">📷 ${t('fromPhotoItem')}</button></div>`, (b, close) => {
+      <div class="row"><button class="btn" id="fuCustom">＋ ${t('customItem')}</button><button class="btn" id="fuPhoto">📷 ${t('fromPhotoItem')}</button><button class="btn" id="fuSketch">📝 ${t('fromSketch')}</button></div>`, (b, close) => {
+      $('#fuSketch', b).onclick = () => { close(); window.ProUI.sketchToDesign(d => { designs().unshift(d); saveDesigns(); carpToRoomDirect(r, d); }); };
       $$('[data-pre]', b).forEach(x => x.onclick = () => { close(); const f = addFurnitureQuick(r, FURN_PRESETS.find(q => q[0] === x.dataset.pre)); afterAdd(r, f); });
       $$('[data-libf]', b).forEach(x => x.onclick = () => { const p = S.library.furniture.find(q => q.id === x.dataset.libf); close(); const f = addFurnitureQuick(r, [p.type || 'custom', p.w, p.d, p.h, p.color, p.z || 0]); commit(() => { const ff = r.furniture.find(q => q.id === f.id); ff.name = p.name; ff.photo = p.photo || ''; }); afterAdd(r, f); });
       $('#fuCustom', b).onclick = () => { close(); const f = addFurnitureQuick(r, ['custom', 100, 60, 80, '#a78bfa', 0]); furnSheet(r, r.furniture.find(q => q.id === f.id)); };
@@ -1133,7 +1213,7 @@
     }, { wide: true });
   }
   function afterAdd(r, f) { if (tab === 'plan') { drawPlan(); } const ff = r.furniture.find(q => q.id === f.id); if (ff) setTimeout(() => furnSheet(r, ff), 150); }
-  const FURN_ICON = { bedDouble: '🛏', bedSingle: '🛏', wardrobe: '🚪', nightstand: '🗄', sofa: '🛋', armchair: '💺', coffeeTable: '▭', tv: '📺', tvWall: '🖼', tvUnit: '📺', bookshelf: '📚', plant: '🪴', rug: '🟥', curtain: '🪟',
+  const FURN_ICON = { dresser: '🪞', chestDrawers: '🗄', bedDouble: '🛏', bedSingle: '🛏', wardrobe: '🚪', nightstand: '🗄', sofa: '🛋', armchair: '💺', coffeeTable: '▭', tv: '📺', tvWall: '🖼', tvUnit: '📺', bookshelf: '📚', plant: '🪴', rug: '🟥', curtain: '🪟',
     computerDesk: '🖥', desk: '🖊', stairsFloating: '🪜', stairsL: '🪜', stairsU: '🪜', stairsSpiral: '🌀', entranceSteps: '🏛', treeRound: '🌳', palm: '🌴', cypress: '🌲', bush: '🌿', flowerBed: '🌷', rosePot: '🌹', vaseTall: '🏺', planter: '🪴', gardenLight: '💡', bench: '🪑', officeChair: '🪑', laptop: '💻', monitor: '🖥', diningTable: '🍽', chair: '🪑', kitchenBase: '🗄', wallCabinet: '🗄', fridge: '🧊', bathtub: '🛁', toilet: '🚽', washbasin: '🚰', shower: '🚿', stairs: '🪜' };
   function stairForm(f) {
     const st = Object.assign(window.Stairs.defaults(), f.stair || {}), L = window.Stairs.layout(st);
@@ -1153,46 +1233,107 @@
     st.led = Object.assign({}, st.led, { on: $('#stLed', b).checked }); const lc = $('[data-stlc].on', b); if (lc) st.led.color = lc.dataset.stlc;
     return st;
   }
+  // small drawing of what width / depth / height mean for this item
+  function dimSvg() {
+    return `<svg viewBox="0 0 220 120" class="dimsvg"><path d="M60 30 L150 30 L180 15 L90 15 Z" fill="#cbd5e1" stroke="#475569"/><path d="M60 30 L150 30 L150 105 L60 105 Z" fill="#e2e8f0" stroke="#475569"/><path d="M150 30 L180 15 L180 90 L150 105 Z" fill="#94a3b8" stroke="#475569"/>
+      <path d="M60 113 L150 113" stroke="#0f766e" stroke-width="2"/><text x="105" y="119" font-size="11" text-anchor="middle" fill="#0f766e" font-weight="700">${t('width')}</text>
+      <path d="M186 90 L186 15" stroke="#b45309" stroke-width="2"/><text x="196" y="58" font-size="11" fill="#b45309" font-weight="700" transform="rotate(90 196 58)">${t('itemH')}</text>
+      <path d="M154 110 L184 95" stroke="#7c3aed" stroke-width="2"/><text x="170" y="112" font-size="11" fill="#7c3aed" font-weight="700">${t('depth')}</text>
+      <path d="M20 108 L20 18" stroke="#64748b" stroke-dasharray="3 3"/><text x="8" y="70" font-size="10" fill="#64748b" transform="rotate(-90 8 70)">${t('wallW')}</text></svg>`;
+  }
+  function furnOptsForm(f) {
+    const o = Object.assign({}, FURN_OPT_DEF[f.type] || {}, f.opt || {}), num = (k, label, max) => `<label class="fld"><span>${label}</span><input type="number" min="0" max="${max || 20}" step="1" data-fo="${k}" value="${o[k] || 0}"></label>`;
+    const ck = (k, label) => `<label class="sw"><input type="checkbox" data-fo="${k}" ${o[k] ? 'checked' : ''}><span>${label}</span></label>`;
+    let h = '';
+    if (f.type === 'wardrobe') h = `<label class="fld"><span>${t('doorsType')}</span><div class="seg" data-fos="doorType">${['hinged', 'sliding', 'none'].map(k => `<button data-v="${k}" class="${o.doorType === k ? 'on' : ''}">${t('dt_' + k)}</button>`).join('')}</div></label><div class="g2">${num('doors', t('doorsN'), 8)}${num('drawers', t('drawersN'), 10)}</div>`;
+    if (f.type === 'nightstand') h = `<div class="g2">${num('drawers', t('drawersN'), 6)}</div>${ck('lamp', t('withLamp'))}`;
+    if (f.type === 'dresser') h = `<div class="g2">${num('drawers', t('drawersN'), 10)}</div>${ck('mirror', t('withMirror'))}`;
+    if (f.type === 'chestDrawers') h = `<div class="g2">${num('drawers', t('drawersN'), 10)}</div>`;
+    if (f.type === 'bookshelf') h = `<div class="g2">${num('shelves', t('shelvesN'), 12)}${num('doors', t('doorsN'), 6)}</div>`;
+    if (f.type === 'tvUnit') h = `<div class="g2">${num('drawers', t('drawersN'), 8)}${num('doors', t('doorsN'), 6)}</div>`;
+    if (f.type === 'kitchenBase' || f.type === 'wallCabinet') h = `<div class="g2">${num('doors', t('doorsN'), 4)}${f.type === 'kitchenBase' ? num('drawers', t('drawersN'), 5) : ''}</div>`;
+    if (f.type === 'cabinet' && f.design) h = `<p class="muted small">${t('designedInCarp')}</p><button class="tb pri" id="fuCarp">🪚 ${t('openDesign')}</button>`;
+    return h ? `<h4>⚙ ${t('furnOptions')}</h4>${h}` : '';
+  }
   function furnSheet(r, f) {
     if (!f) { furnPicker(r); return; }
+    const W = G.walls(r), n = r.corners.length;
+    let mode = f.wall != null && W[f.wall] ? 'wall' : 'free', wi = f.wall != null && W[f.wall] ? f.wall : 0, fromEnd = !!f.fromEnd;
     const ds = furnDistances(r, f);
     sheet(f.name, `
       <div class="row">${f.photo ? `<img class="fbig" src="${f.photo}">` : `<span class="fico big">${FURN_ICON[f.type] || '▭'}</span>`}<button class="tb" id="fuCam">📷 ${t('takePhoto')}</button><button class="tb" id="fuGal">🖼</button></div>
       <label class="fld"><span>${t('roomName')}</span><input id="fuName" value="${esc(f.name)}"></label>
-      <div class="g3x">${lenField(t('width'), f.w, 'id="fuW"')}${lenField(t('depth'), f.d, 'id="fuD"')}${lenField(t('height'), f.h, 'id="fuH"')}</div>
-      <div class="g2">${lenField(t('heightFloor'), f.z || 0, 'id="fuZ"')}${lenField(t('toCeiling'), r.height - (f.z || 0) - f.h, 'id="fuTop"')}</div>
+      <div class="box"><h4>📏 ${t('furnSizes')}</h4>${dimSvg()}
+        <div class="g3x">${lenField('↔ ' + t('width'), f.w, 'id="fuW"')}${lenField('⤢ ' + t('depth'), f.d, 'id="fuD"')}${lenField('↕ ' + t('topHeight'), G.r2((f.z || 0) + f.h), 'id="fuTopH"')}</div>
+        <div class="g2">${lenField(t('startsAt'), f.z || 0, 'id="fuZ"')}<label class="fld"><span>${t('toCeiling')}</span><input id="fuToC" readonly value="${G.fmtNum(r.height - (f.z || 0) - f.h)}"></label></div>
+        <p class="muted small">${t('furnSizesHint')}</p></div>
       ${f.type === 'stairs' ? stairForm(f) : ''}
-      <h4>${t('distWalls')}</h4>
-      <div class="g2">${ds.sides.map(sd => lenField(t('fromWallX') + ' ' + sd.wall, G.r2(sd.d), `data-side="${sd.k}" data-orig="${G.r2(sd.d)}"`)).join('')}</div>
-      <div class="row"><span>${t('color')}</span><input type="color" id="fuC" value="${esc(f.color)}"><code id="fuCx">${esc(f.color)}</code><span class="grow"></span>
-        <button class="tb" id="fuRot">⟳ 90°</button><label class="sw"><input type="checkbox" id="fuSave"><span>${t('saveToLib')}</span></label></div>
+      <div class="box"><h4>📍 ${t('furnPlace')}</h4>
+        <div class="seg" id="fuMode"><button data-v="wall" class="${mode === 'wall' ? 'on' : ''}">🧱 ${t('againstWall')}</button><button data-v="free" class="${mode === 'free' ? 'on' : ''}">✥ ${t('freeInRoom')}</button></div>
+        <div id="fuWallBox" ${mode === 'wall' ? '' : 'hidden'}>
+          <p class="muted small">${t('whichWall')}</p><div class="chips" id="fuWalls">${W.map((w, i) => `<button class="chip ${i === wi ? 'on' : ''}" data-fw="${i}">${w.code} · ${G.fmtNum(w.length)}</button>`).join('')}</div>
+          <div class="g2">${lenField(t('gapFromWall'), f.gap != null ? f.gap : 0, 'id="fuGap"')}${lenField(t('fromCorner'), f.along != null ? f.along : 0, 'id="fuAlong"')}</div>
+          <div class="seg" id="fuEnd"></div><p class="calcinfo" id="fuWInfo"></p></div>
+        <div id="fuFreeBox" ${mode === 'free' ? '' : 'hidden'}>
+          <div class="g2">${ds.sides.map(sd => lenField(t('fromWallX') + ' ' + sd.wall, G.r2(sd.d), `data-side="${sd.k}" data-orig="${G.r2(sd.d)}"`)).join('')}</div>
+          <div class="row"><button class="tb" id="fuRot">⟳ 90°</button><span class="muted small" id="fuRotV">${f.rot || 0}°</span></div></div>
+      </div>
+      ${furnOptsForm(f)}
+      <div class="row"><span>${t('color')}</span><input type="color" id="fuC" value="${esc(f.color)}"><code id="fuCx">${esc(f.color)}</code><span class="grow"></span><label class="sw"><input type="checkbox" id="fuSave"><span>${t('saveToLib')}</span></label></div>
       <div class="row end"><button class="btn danger" id="fuDel">🗑</button><button class="btn" data-close>${t('cancel')}</button><button class="btn pri" id="fuOk">${t('save')}</button></div>`, (b, close) => {
       let photo = f.photo || '', rot = f.rot || 0;
+      const opt = Object.assign({}, FURN_OPT_DEF[f.type] || {}, f.opt || {});
+      const wallInfo = () => {
+        const w = W[wi], A = r.labels[wi], B = r.labels[(wi + 1) % n], wid = parse($('#fuW', b).value) || f.w, al = parse($('#fuAlong', b).value) || 0;
+        $('#fuEnd', b).innerHTML = `<button data-v="0" class="${!fromEnd ? 'on' : ''}">${t('fromCornerX')} ${esc(A)}</button><button data-v="1" class="${fromEnd ? 'on' : ''}">${t('fromCornerX')} ${esc(B)}</button>`;
+        $$('#fuEnd button', b).forEach(x => x.onclick = () => { fromEnd = x.dataset.v === '1'; wallInfo(); });
+        const other = w.length - al - wid;
+        $('#fuWInfo', b).innerHTML = other < -0.05 ? `<span class="bad">⚠ ${t('tooLongWall')} (${G.fmtNum(w.length)} cm)</span>` : `${t('wallW')} ${w.code}: ${G.fmtNum(w.length)} cm · ${t('fromCornerX')} ${esc(fromEnd ? A : B)}: <b>${G.fmtNum(other)}</b> cm`;
+      };
+      wallInfo();
+      ['#fuW', '#fuAlong'].forEach(q => $(q, b).addEventListener('input', wallInfo));
+      $$('#fuMode button', b).forEach(x => x.onclick = () => { mode = x.dataset.v; $$('#fuMode button', b).forEach(y => y.classList.toggle('on', y === x)); $('#fuWallBox', b).hidden = mode !== 'wall'; $('#fuFreeBox', b).hidden = mode !== 'free'; });
+      $$('[data-fw]', b).forEach(x => x.onclick = () => { wi = +x.dataset.fw; $$('[data-fw]', b).forEach(y => y.classList.toggle('on', y === x)); wallInfo(); });
+      const topUpd = () => { const z = parse($('#fuZ', b).value) || 0, top = parse($('#fuTopH', b).value); $('#fuToC', b).value = G.fmtNum(r.height - top); if (top <= z) $('#fuToC', b).value = '⚠'; void z; };
+      ['#fuZ', '#fuTopH'].forEach(q => $(q, b).addEventListener('input', topUpd));
+      $$('[data-fo]', b).forEach(i => i.onchange = () => { opt[i.dataset.fo] = i.type === 'checkbox' ? i.checked : Math.max(0, Math.round(+i.value || 0)); });
+      $$('[data-fos]', b).forEach(sg => $$('button', sg).forEach(x => x.onclick = () => { opt[sg.dataset.fos] = x.dataset.v; $$('button', sg).forEach(y => y.classList.toggle('on', y === x)); }));
+      const cb = $('#fuCarp', b); if (cb) cb.onclick = () => { close(); const d0 = (S.library.designs || []).find(x => x.id === f.design.id); if (!d0) { S.library.designs = S.library.designs || []; S.library.designs.unshift(clone(f.design)); } carpView = f.design.id; go('carp'); };
       $('#fuC', b).oninput = e => { $('#fuCx', b).textContent = e.target.value; };
       $$('#stShape button', b).forEach(x => x.onclick = () => $$('#stShape button', b).forEach(y => y.classList.toggle('on', y === x)));
       $$('[data-stlc]', b).forEach(x => x.onclick = () => { $$('[data-stlc]', b).forEach(y => y.classList.toggle('on', y === x)); $('#stLed', b).checked = true; });
       const ph = src => pickPhoto(src).then(c => { photo = thumb(c, 256); $('#fuC', b).value = avgColor(c); $('#fuCx', b).textContent = $('#fuC', b).value; toast('📷 ✓'); }).catch(e => { if (!/cancel/i.test(String(e && e.message))) toast(t('photoErr')); });
       $('#fuCam', b).onclick = () => ph('camera'); $('#fuGal', b).onclick = () => ph('gallery');
-      $('#fuRot', b).onclick = () => { rot = (rot + 90) % 360; toast('⟳ ' + rot + '°'); };
-      $('#fuTop', b).onchange = () => { const top = parse($('#fuTop', b).value), h = parse($('#fuH', b).value); if (top >= 0 && h > 0) $('#fuZ', b).value = showVal(G.r2(r.height - top - h)); };
+      $('#fuRot', b).onclick = () => { rot = (rot + 90) % 360; $('#fuRotV', b).textContent = rot + '°'; };
       $('#fuDel', b).onclick = () => { close(); commit(() => { r.furniture = r.furniture.filter(x => x.id !== f.id); }); };
       $('#fuOk', b).onclick = () => {
-        const v = { name: $('#fuName', b).value.trim() || f.name, w: parse($('#fuW', b).value), d: parse($('#fuD', b).value), h: parse($('#fuH', b).value), z: parse($('#fuZ', b).value) || 0, color: $('#fuC', b).value, photo, rot };
+        const z = parse($('#fuZ', b).value) || 0, top = parse($('#fuTopH', b).value);
+        const v = { name: $('#fuName', b).value.trim() || f.name, w: parse($('#fuW', b).value), d: parse($('#fuD', b).value), h: G.r2(top - z), z, color: $('#fuC', b).value, photo, rot, opt };
         if (!(v.w > 0 && v.d > 0 && v.h > 0)) { toast(t('invalid')); return; }
+        if (top > r.height + 0.05) { toast('⚠ ' + t('higherThanCeiling') + ' (' + G.fmtNum(r.height) + ' cm)'); return; }
         if (f.type === 'stairs') { const st = readStair(b, f); v.stair = st; const L = window.Stairs.layout(st); v.w = G.r2(L.w); v.d = G.r2(L.d); v.h = G.r2(L.h); }
-        if ($('#fuSave', b).checked) { S.library.furniture.push({ id: uid(), type: f.type, name: v.name, w: v.w, d: v.d, h: v.h, z: v.z, color: v.color, photo }); LS.set('settings', S); }
-        close();
-        commit(() => {
-          const ff = r.furniture.find(x => x.id === f.id); Object.assign(ff, v);
-          // apply any distance the user typed: move the item so that side is exactly that far from its wall
+        // work out the position first, refuse anything that leaves the room or sits on other furniture
+        const test = Object.assign({}, f, v);
+        if (mode === 'wall') {
+          const gap = parse($('#fuGap', b).value), along = parse($('#fuAlong', b).value);
+          if (!(gap >= 0 && along >= 0)) { toast(t('invalid')); return; }
+          if (along + v.w > W[wi].length + 0.05) { toast('⚠ ' + t('tooLongWall') + ' ' + W[wi].code + ' (' + G.fmtNum(W[wi].length) + ' cm)'); return; }
+          Object.assign(test, wallPlace(r, wi, v.w, v.d, gap, along, fromEnd), { wall: wi, gap, along, fromEnd });
+        } else {
+          Object.assign(test, { wall: null, gap: null, along: null });
           $$('[data-side]', b).forEach(inp => {
             const want = parse(inp.value); if (!(want >= 0) || Math.abs(want - +inp.dataset.orig) < 0.05) return;
-            const cur = furnDistances(r, ff).sides.find(sd => sd.k === inp.dataset.side); const delta = (want - cur.d) * cur.sign;
-            if (Math.abs(delta) < 0.05) return;
-            const ux = ds.ux, uy = ds.uy;
-            if (cur.axis === 'u') { ff.x = G.r2(ff.x + ux * delta); ff.y = G.r2(ff.y + uy * delta); } else { ff.x = G.r2(ff.x - uy * delta); ff.y = G.r2(ff.y + ux * delta); }
+            const cur = furnDistances(r, test).sides.find(sd => sd.k === inp.dataset.side), delta = (want - cur.d) * cur.sign; if (Math.abs(delta) < 0.05) return;
+            if (cur.axis === 'u') { test.x = G.r2(test.x + ds.ux * delta); test.y = G.r2(test.y + ds.uy * delta); } else { test.x = G.r2(test.x - ds.uy * delta); test.y = G.r2(test.y + ds.ux * delta); }
           });
-        });
+        }
+        if (!(r.outdoor && r.openArea) && !D.furnCorners(test).every(p => G.pointInPoly(p, G.offsetPoly(r.corners, 0.6)))) { toast('⚠ ' + t('outOfRoom')); return; }
+        const clash = (r.furniture || []).find(o => o.id !== f.id && solidFurn(o) && solidFurn(test) && quadsOverlap(D.furnCorners(test), D.furnCorners(o)));
+        if (clash) { toast('⚠ ' + t('overlapsWith') + ' ' + clash.name); return; }
+        if (f.type === 'cabinet' && f.design) { test.design = Object.assign(clone(f.design), { W: v.w, D: v.d, H: f.design.kind === 'bed' ? f.design.H : v.h }); }
+        if ($('#fuSave', b).checked) { S.library.furniture.push({ id: uid(), type: f.type, name: v.name, w: v.w, d: v.d, h: v.h, z: v.z, color: v.color, photo, opt }); LS.set('settings', S); }
+        close();
+        commit(() => { const ff = r.furniture.find(x => x.id === f.id); Object.assign(ff, test); });
       };
     }, { wide: true });
   }
@@ -1653,6 +1794,7 @@
     if (!d) {
       carpView = null;
       el.innerHTML = `<div class="row"><b class="grow">${t('carpTitle')}</b></div><p class="muted small">${t('carpIntro')}</p>
+        <div class="box"><div class="row"><button class="btn pri" data-a="carpSketch">📝 ${t('fromSketch')}</button></div><p class="muted small">${t('fromSketchHint')}</p></div>
         <div class="fgrid">${C.KINDS.map(k => `<button class="fpre" data-newd="${k}"><span class="fico">${CARP_ICON[k]}</span>${t('ck_' + k)}</button>`).join('')}</div>
         <h4>${t('myDesigns')}</h4>
         ${designs().length ? `<div class="cards">${designs().map(x => `<button class="card" data-opend="${x.id}"><b>${esc(x.name || t('ck_' + x.kind))}</b><span class="tag">${t('ck_' + x.kind)}</span><span>${G.fmtNum(x.W)} × ${G.fmtNum(x.H)} × ${G.fmtNum(x.D)} cm</span><span class="muted small">${esc(vName(x.veneer))}</span></button>`).join('')}</div>` : `<p class="muted">—</p>`}`;
@@ -1741,14 +1883,19 @@
       out.innerHTML = `<p class="ok">✓ ${esc(name)} (${Math.round(blob.size / 1024)} KB)</p><div class="row"><button class="btn pri" data-a="sharePdf">↗ ${t('sharePdf')}</button><button class="btn" data-a="savePdf">⬇ ${t('savePdf')}</button></div>`;
     } catch (e) { console.error(e); out.innerHTML = `<p class="bad">Error: ${esc(e.message || e)}</p>`; }
   }
+  function carpToRoomDirect(r, d) {
+    ensureRoom(r); const v = window.Carp.byCode(d.veneer, customVeneers()), pos = freeSpot(r, d.W, d.D, { type: 'cabinet' });
+    const f = { id: uid(), type: 'cabinet', name: d.name || t('ck_' + d.kind), w: d.W, d: d.D, h: d.kind === 'bed' ? Math.max(d.H, d.headH) : d.H, z: 0, color: v.color, photo: '', x: pos.x, y: pos.y, rot: pos.rot || 0, wall: pos.wall, gap: pos.gap, along: pos.along, design: clone(d) };
+    commit(() => { r.furniture.push(f); sel = r.id; selFurn = f.id; }); toast('✓ ' + f.name + ' → ' + r.name); setTimeout(() => furnSheet(r, r.furniture.find(q => q.id === f.id)), 200);
+  }
   function carpToRoom(d) {
     if (!P.rooms.length) { toast(t('noRooms')); return; }
     sheet(t('addToRoom'), `<div class="cards">${P.rooms.map(r => `<button class="card" data-tor="${r.id}"><b>${esc(r.name)}</b><span class="muted">${esc(typeLabel(r.type))}</span></button>`).join('')}</div>`, (b, close) => {
       $$('[data-tor]', b).forEach(x => x.onclick = () => {
         close(); const r = room(x.dataset.tor); ensureRoom(r);
         const v = window.Carp.byCode(d.veneer, customVeneers()), isBed = d.kind === 'bed';
-        const pos = freeSpot(r, d.W, d.D);
-        const f = { id: uid(), type: 'cabinet', name: d.name || t('ck_' + d.kind), w: d.W, d: d.D, h: isBed ? Math.max(d.H, d.headH) : d.H + (d.kind === 'dresser' && d.mirror ? 5 + d.mirrorH : 0), z: 0, color: v.color, photo: '', x: pos.x, y: pos.y, rot: 0, design: clone(d) };
+        const pos = freeSpot(r, d.W, d.D, { type: 'cabinet' });
+        const f = { id: uid(), type: 'cabinet', name: d.name || t('ck_' + d.kind), w: d.W, d: d.D, h: isBed ? Math.max(d.H, d.headH) : d.H + (d.kind === 'dresser' && d.mirror ? 5 + d.mirrorH : 0), z: 0, color: v.color, photo: '', x: pos.x, y: pos.y, rot: pos.rot || 0, wall: pos.wall, gap: pos.gap, along: pos.along, design: clone(d) };
         commit(() => { r.furniture.push(f); sel = r.id; selFurn = f.id; });
         toast('✓ ' + f.name + ' → ' + r.name);
       });
@@ -2043,7 +2190,7 @@
       <div class="chips" id="sTypes">${typesHtml()}</div>
       <div class="row"><input id="sTypeIn" class="grow" placeholder="${t('typeName')}"><button class="btn" id="sTypeAdd">＋ ${t('addType')}</button></div>
       <div class="row end"><button class="btn" data-close>${t('cancel')}</button><button class="btn pri" id="sOk">${t('save')}</button></div>
-      <p class="muted center">MHM Plan v3.0.0</p>`, (b, close) => {
+      <p class="muted center">MHM Plan v3.1.0</p>`, (b, close) => {
       let col = S.colColor; const types = clone(S.types || []);
       const setCol = c => { col = c; $('#sColC', b).value = c; $$('.swatch', b).forEach(x => x.classList.toggle('on', x.dataset.c === c)); };
       $$('.swatch', b).forEach(x => x.onclick = () => setCol(x.dataset.c));
@@ -2102,6 +2249,10 @@
         case 'gypDraw': startGypDraw(); break;
         case 'gypDrawX': mode = 'draw'; drawKind = 'gyp'; drawPts = []; preview = null; ceilView = true; renderPlanUI(); drawPlan(); toast(t('gypDrawHint')); break;
         case 'gypLib': librarySheet('gypsum'); break;
+        case 'fixFurn': { const r = room(roomView); if (!r) break; let n = 0;
+          commit(() => { for (const f of r.furniture) { const out = !D.furnCorners(f).every(p => G.pointInPoly(p, G.offsetPoly(r.corners, 2))), ov = solidFurn(f) && r.furniture.some(o => o.id !== f.id && solidFurn(o) && quadsOverlap(D.furnCorners(f), D.furnCorners(o)));
+            if (out || ov) { const p = freeSpot(r, f.w, f.d, f); Object.assign(f, { x: p.x, y: p.y, rot: p.rot || 0, wall: p.wall != null ? p.wall : null, gap: p.gap, along: p.along }); n++; } } });
+          toast('🧲 ' + n); break; }
         case 'gypStart': { const rr = room(sel) || P.rooms[0]; const u = parse($('#gsU').value), v = parse($('#gsV').value); if (!(u >= 0 && v >= 0)) { toast(t('invalid')); break; } const f = window.Lights.frame(rr), p = f.toW(f.u0 + u, f.v0 + v); if (!G.pointInPoly(p, rr.corners)) { toast(t('invalid')); break; } drawPts = [{ x: G.r2(p.x), y: G.r2(p.y) }]; renderPlanUI(); drawPlan(); break; }
         case 'gypDrawRoom': { const id = roomView; sel = id; startGypDraw(); break; }
         case 'gypPhotoRoom': { const rr = room(roomView); gypsumFromPhoto(g => { ensureRoom(rr); const c0 = G.centroid(rr.corners), W0 = 160; tabloSheet(rr, null, { id: uid(), shape: 'custom', lib: g.id, pts: clone(g.pts), hp: clone(g.hp || []), w: W0, d: G.r2(W0 / (g.ar || 1.5)), x: G.r2(c0.x), y: G.r2(c0.y), rot: 0, drop: 25, thick: 10, color: '', led: { on: true, color: 'warm' }, spots: { n: 0 } }); }); break; }
@@ -2167,6 +2318,7 @@
           ['summary', 'house', 'house3d', 'roomPlans', 'room3d', 'elev', 'allElev', 'openTable', 'qty', 'cost', 'vOut', 'vTop', 'vIn', 'vCeil', 'tPaint', 'tLight', 'tGyp', 'tFurn', 'tSock'].forEach(k => { P.pdf[k] = a.dataset.a === 'pdfTech' ? tech.includes(k) : on; }); saveProject(); renderReport(); break; }
         case 'roomPdf': { const id = a.dataset.r || roomView || sel; if (!id) break; P.rooms.forEach(x => { P.pdf.rooms[x.id] = x.id === id; }); saveProject(); go('report'); toast(t('roomPdfHint')); break; }
         case 'carpBack': carpView = null; renderCarp(); break;
+        case 'carpSketch': window.ProUI.sketchToDesign(d => { designs().unshift(d); saveDesigns(); carpView = d.id; go('carp'); toast('✓ ' + (d.name || t('ck_' + d.kind))); }); break;
         case 'carpDup': { const d = designs().find(x => x.id === carpView); const n = Object.assign(clone(d), { id: uid(), name: (d.name || t('ck_' + d.kind)) + ' (' + t('copy') + ')' }); designs().unshift(n); saveDesigns(); carpView = n.id; renderCarp(); break; }
         case 'carpDel': if (confirm(t('delete') + '?')) { S.library.designs = designs().filter(x => x.id !== carpView); saveDesigns(); carpView = null; renderCarp(); } break;
         case 'addSec': { const d = designs().find(x => x.id === carpView); d.sections.push({ w: 0, shelves: 2, drawers: 0, hang: false, door: d.doorType === 'none' ? 'none' : 'hinged', doors: 1, drawerH: 18 }); saveDesigns(); renderCarp(); break; }
@@ -2268,6 +2420,9 @@
     undo: () => undo(), redo: () => redo(), canUndo: () => undoStack.length > 0, canRedo: () => redoStack.length > 0, newRoomFromCorners: corners => roomForm(null, { corners }) };
   window.App = { customVeneers: () => (S.library.veneers || []), orderedOpenings, codesFor, typeLabel, clampFurnId: (fid, x, y) => { for (const r of P.rooms) { const f = (r.furniture || []).find(q => q.id === fid); if (f) return clampFurn(r, f, x, y); } return { x, y }; }, _dbg: () => ({ drawHits, hits, view, drawPts }) };
   function boot() {
+    try { const AppP = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.App; if (AppP && AppP.addListener) AppP.addListener('backButton', onBack); } catch (e) { /* no back button */ }
+    document.addEventListener('keydown', e => { if ((e.ctrlKey || e.metaKey) && e.key === 's') { e.preventDefault(); manualSave(); } });
+    const sb = document.getElementById('saveBtn'); if (sb) sb.onclick = () => manualSave();
     setTimeout(() => { if (isNative && S.autoBackup !== false && Date.now() - (S.lastAutoBackup || 0) > 86400000) autoBackup(false); }, 4000);
     const cur = LS.get('current', null);
     loadProject(index.find(x => x.id === cur) ? cur : (index[0] && index[0].id));

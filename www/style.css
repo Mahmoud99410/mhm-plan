@@ -258,3 +258,5 @@ canvas.pfc { width: 100%; border-radius: 10px; touch-action: none; }
 #lockBar { position: fixed; bottom: calc(70px + env(safe-area-inset-bottom)); inset-inline: 12px; z-index: 50; background: #b45309; color: #fff; border-radius: 12px; padding: 8px 12px; display: flex; align-items: center; justify-content: space-between; gap: 8px; font-weight: 700; box-shadow: 0 4px 14px #0004; }
 #lockBar .tb { background: #fff; color: #b45309; }
 .stag { background: #0f766e; color: #fff; border-radius: 6px; padding: 0 6px; font-size: 11px; } .stag.st-quote { background: #64748b; } .stag.st-progress { background: #b45309; } .stag.st-done { background: #16a34a; } .stag.st-cancelled { background: #dc2626; }
+#saveBtn { position: relative; } #saveBtn.dirty::after { content: ""; position: absolute; top: 6px; inset-inline-end: 6px; width: 10px; height: 10px; border-radius: 50%; background: #f59e0b; box-shadow: 0 0 0 2px #0f766e; } .col { display: flex; flex-direction: column; gap: 8px; } .dimsvg { width: 100%; max-height: 130px; } 
+.cutp { color: #b45309; font-weight: 700; } .res.sug tr.best td { background: #ecfdf5; } 

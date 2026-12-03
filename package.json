@@ -1,6 +1,6 @@
 {
   "name": "mhm-plan",
-  "version": "3.0.0",
+  "version": "3.1.0",
   "description": "MHM Plan — house floor plans in cm, 3D view, wall elevations and material quantities (tiles, gypsum board, paint…)",
   "main": "main.js",
   "author": "Mahmoud",
@@ -18,7 +18,8 @@
     "@capacitor/core": "^6.2.0",
     "@capacitor/filesystem": "^6.0.2",
     "@capacitor/share": "^6.0.3",
-    "@pantrist/capacitor-plugin-ml-kit-text-recognition": "^6.2.1"
+    "@pantrist/capacitor-plugin-ml-kit-text-recognition": "^6.2.1",
+    "@capacitor/app": "^6.0.2"
   },
   "devDependencies": {
     "@capacitor/cli": "^6.2.0",

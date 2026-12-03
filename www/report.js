@@ -196,7 +196,7 @@
   // site-tool pages for one room (boards / metal / circuits)
   function proPages(doc, r, o, t) {
     const Pro = root.Pro; if (!Pro) return;
-    const po = Object.assign({ L: 240, W: 120, dir: 0, stagger: true, waste: 5, mainGap: 120, furGap: 40, hangGap: 120, bar: 300, screwsPerBoard: 25, spotW: 7, hiddenWm: 14.4, profWm: 10, driverW: 100, maxSpots: 12 }, r.pro || {});
+    const po = Object.assign({ L: 240, W: 120, dir: 0, stagger: true, waste: 5, system: 'omega', grout: 0.3, tRot: 0, tOffU: 0, tOffV: 0, mainGap: 120, furGap: 40, hangGap: 120, bar: 300, screwsPerBoard: 25, spotW: 7, hiddenWm: 14.4, profWm: 10, driverW: 100, maxSpots: 12 }, r.pro || {});
     const b = Pro.boards(r, po);
     const cv = fn => { const c = document.createElement('canvas'); c.width = 1100; c.height = 820; fn(c.getContext('2d'), 1100, 820); return c; };
     if (o.tBoards) {
@@ -210,8 +210,17 @@
       const m = Pro.metal(r, Object.assign({}, po, { boards: b.total }));
       doc.newPage(); doc.heading('🔩 ' + t('tt_metal') + ' — ' + r.name, 2);
       doc.image(cv((c, w, h) => Pro.drawMetal(c, w, h, r, m, 1.5)), 1100, 820);
-      doc.text(t('metalLegend'), { size: 17, color: '#475569' });
-      doc.table([{ label: t('item'), w: 3 }, { label: t('length'), w: 1.6, num: 1 }, { label: t('qty'), w: 1.6, num: 1 }], m.lines.map(l => [t(l.key) + (l.gap ? ' (' + l.gap + ' cm)' : ''), l.len != null ? G.fmtNum(l.len / 100, 1) + ' m' : '', l.bars != null ? l.bars + ' ' + t('barsW') : String(l.count)]), { size: 18 });
+      doc.text(t(m.two ? 'metalLegend2' : 'metalLegend1'), { size: 17, color: '#475569' });
+      doc.table([{ label: t('item'), w: 3 }, { label: t('length'), w: 1.6, num: 1 }, { label: t('qty'), w: 1.6, num: 1 }], m.lines.map(l => [t(l.key) + (l.gap ? ' (' + l.gap + ' cm)' : ''), l.len != null ? G.fmtNum(l.len / 100, 1) + ' m' : '', l.bars != null ? l.bars + ' ' + t('barsW') + ' × ' + m.o.bar : String(l.count)]), { size: 18 });
+      doc.heading('✂ ' + t('cutPlan') + ' — ' + t('mtOmega'), 3);
+      doc.table([{ label: '#', w: 0.8, num: 1 }, { label: t('length'), w: 1.6, num: 1 }, { label: t('details'), w: 4.5, num: 1 }], m.fur.map((l, i) => [String(i + 1), G.fmtNum(l.len, 0) + ' cm', (l.full ? l.full + ' × ' + m.o.bar : '') + (l.rem > 1 ? (l.full ? ' + ' : '') + G.fmtNum(l.rem, 0) + ' ← ' + t('offcutBar') + l.bin : '')]), { size: 16 });
+    }
+    if (o.tTiles && r.floor) {
+      const tl = Pro.tiles(r, { L: r.floor.L, W: r.floor.W, grout: po.grout, rot: po.tRot, offU: po.tOffU, offV: po.tOffV });
+      doc.newPage(); doc.heading('🟫 ' + t('tt_tiles') + ' — ' + r.name, 2);
+      doc.stats([[t('fullTiles'), String(tl.full)], [t('cutTiles'), String(tl.cuts)], [t('tilesNeeded'), String(tl.need) + ' (' + r.floor.L + '×' + r.floor.W + ')']]);
+      doc.image(cv((c, w, h) => Pro.drawTiles(c, w, h, r, tl, 1.5)), 1100, 820);
+      doc.text(t('tilesLegend'), { size: 17, color: '#475569' });
     }
     if (o.tElec) {
       const e = Pro.electric(r, po);

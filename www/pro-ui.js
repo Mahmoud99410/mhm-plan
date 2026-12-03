@@ -208,40 +208,67 @@
   // =====================================================================
   // 🛠 site tools: boards cut plan / metal frame / circuits
   function toolsSheet(r, tab0) {
-    let tab = tab0 || 'boards';
-    r.pro = Object.assign({ L: 240, W: 120, dir: 0, stagger: true, waste: 5, mainGap: 120, furGap: 40, hangGap: 120, bar: 300, screwsPerBoard: 25, spotW: 7, hiddenWm: 14.4, profWm: 10, driverW: 100, maxSpots: 12 }, r.pro || {});
-    const o = r.pro, P = A().P;
+    let tab = tab0 || 'boards', sugB = null, sugT = null;
+    r.pro = Object.assign({ L: 240, W: 120, dir: 0, stagger: true, fromEnd: false, customL: 0, waste: 5, system: 'omega', mainGap: 120, furGap: 40, hangGap: 120, bar: 300, screwsPerBoard: 25, spotW: 7, hiddenWm: 14.4, profWm: 10, driverW: 100, maxSpots: 12, tRot: 0, tOffU: 0, tOffV: 0, grout: 0.3 }, r.pro || {});
+    const o = r.pro, P = A().P, W = G().walls(r);
     A().sheet('🛠 ' + t('siteTools') + ' — ' + r.name, '<div id="tlB"></div>', (bd) => {
       const draw = () => {
         const Pro = root.Pro, b = Pro.boards(r, o), m = Pro.metal(r, Object.assign({}, o, { boards: b.total })), e = Pro.electric(r, o);
-        const inp = (k, label) => fld(label, `data-po="${k}" inputmode="decimal"`, o[k]);
+        const tl = Pro.tiles(r, { L: r.floor ? r.floor.L : 60, W: r.floor ? r.floor.W : 60, grout: o.grout, rot: o.tRot, offU: o.tOffU, offV: o.tOffV });
+        const inp = (k, label, extra) => fld(label, `data-po="${k}" inputmode="decimal" ${extra || ''}`, o[k]);
         let body = '';
-        if (tab === 'boards') body = `<div class="g2"><label class="fld"><span>${t('boardSize')}</span><select data-po="size">${['240x120', '300x120', '250x120', '200x120', '260x120'].map(z => `<option ${o.L + 'x' + o.W === z ? 'selected' : ''}>${z}</option>`).join('')}</select></label>
-            <label class="fld"><span>${t('boardDir')}</span><select data-po="dir"><option value="0" ${!o.dir ? 'selected' : ''}>${t('alongWall')} ${G().walls(r)[0].code}</option><option value="1" ${o.dir ? 'selected' : ''}>${t('alongWall')} ${G().walls(r)[1].code}</option></select></label>${inp('waste', t('wastePct'))}</div>
+        if (tab === 'boards') {
+          const rows = {}; b.pieces.forEach(p => { (rows[p.row] = rows[p.row] || []).push(p); });
+          body = `<div class="g2"><label class="fld"><span>${t('boardSize')}</span><select data-po="size">${[240, 250, 260, 270, 280, 300].concat(o.customL > 0 ? [o.customL] : []).map(L => `<option value="${L}x120" ${o.L === L ? 'selected' : ''}>${L}×120</option>`).join('')}</select></label>
+            ${inp('customL', t('customBoardL'), 'placeholder="200"')}
+            <label class="fld"><span>${t('boardDir')}</span><select data-po="dir"><option value="0" ${!o.dir ? 'selected' : ''}>${t('alongWall')} ${W[0].code}</option><option value="1" ${o.dir ? 'selected' : ''}>${t('alongWall')} ${W[1].code}</option></select></label>
+            <label class="fld"><span>${t('startFrom')}</span><select data-po="fromEnd"><option value="0" ${!o.fromEnd ? 'selected' : ''}>${t('startSideA')}</option><option value="1" ${o.fromEnd ? 'selected' : ''}>${t('startSideB')}</option></select></label>${inp('waste', t('wastePct'))}</div>
             ${ck(t('staggerJoints'), 'data-po="stagger"', o.stagger)}
+            <div class="row"><button class="tb pri" id="optB">✨ ${t('suggestBest')}</button></div><div id="sugB">${sugB ? sugBHtml(sugB) : ''}</div>
             <div class="stats"><div><span>${t('fullBoards')}</span><b>${b.full}</b></div><div><span>${t('cutBoards')}</span><b>${b.cutSheets}</b></div><div><span>${t('stripBoards')}</span><b>${b.stripSheets + b.underSheets}</b></div><div><span>${t('totalBoards')}</span><b class="ok">${b.total}</b></div><div><span>${t('wastePct')}</span><b>${fmt(b.wastePct, 0)}%</b></div></div>
             <canvas id="tlC"></canvas>
-            <table class="res"><thead><tr><th>#</th><th>${t('rowCol')}</th><th>cm</th><th></th></tr></thead><tbody>${b.pieces.map(p => `<tr><td>${p.no}</td><td>${p.row}/${p.col}</td><td class="num">${p.full ? o.L + '×' + o.W : Math.round(p.len) + '×' + Math.round(p.wid)}</td><td>${p.full ? t('fullBoard') : p.notRect ? t('shapedCut') : t('straightCut')}</td></tr>`).join('')}</tbody></table>
-            ${b.strips.length ? `<p class="calcinfo">${t('stripsInfo')}: ${b.strips.map(s => Math.round(s.len) + '×' + Math.round(s.h)).join(' · ')} cm</p>` : ''}`;
-        if (tab === 'metal') body = `<div class="g2">${inp('mainGap', t('mainGap'))}${inp('furGap', t('furGap'))}${inp('hangGap', t('hangGap'))}${inp('bar', t('barLen'))}${inp('screwsPerBoard', t('screwsPerBoard'))}</div>
-            <canvas id="tlC"></canvas><p class="muted small">${t('metalLegend')}</p>
-            <table class="res"><tbody>${m.lines.map(l => `<tr><td>${t(l.key)}</td><td class="num">${l.len != null ? fmt(l.len / 100, 1) + ' m' : ''}</td><td class="num"><b>${l.bars != null ? l.bars + ' ' + t('barsW') : l.count}</b></td></tr>`).join('')}</tbody></table>`;
+            <h4>${t('rowPlan')}</h4><table class="res"><tbody>${Object.keys(rows).map(k => `<tr><td><b>${t('rowW')} ${k}</b></td><td class="small">${rows[k].map(p => p.full ? `<b>${o.L}</b>` : `<span class="cutp">${t('cutW')} ${Math.round(p.len)}${Math.round(p.wid) < o.W - 0.5 ? '×' + Math.round(p.wid) : ''}</span>`).join(' + ')}</td></tr>`).join('')}</tbody></table>
+            ${b.strips.length ? `<p class="calcinfo">${t('stripsInfo')}: ${b.strips.map(s2 => Math.round(s2.len) + '×' + Math.round(s2.h)).join(' · ')} cm</p>` : ''}`;
+        }
+        if (tab === 'metal') {
+          body = `<div class="seg">${['omega', 'twoLevel'].map(k => `<button data-sys="${k}" class="${o.system === k ? 'on' : ''}">${t('sys_' + k)}</button>`).join('')}</div><p class="muted small">${t('sysHint_' + o.system)}</p>
+            <div class="g2">${inp('furGap', t('omegaGap'))}${o.system === 'twoLevel' ? inp('mainGap', t('mainGap')) : ''}${inp('hangGap', t('hangGap'))}${inp('bar', t('barLen'))}${inp('screwsPerBoard', t('screwsPerBoard'))}</div>
+            ${m.warn.length ? `<div class="warnbox">⚠ ${m.warn.map(w => w.k === 'furGapBoard' ? t('wFurBoard') : t('wLimit_' + w.k) + ' (' + w.lo + '–' + w.hi + ' cm) — ' + t('usedValue') + ' ' + m.o[w.k]).join('<br>')}</div>` : ''}
+            <canvas id="tlC"></canvas><p class="muted small">${t(o.system === 'twoLevel' ? 'metalLegend2' : 'metalLegend1')}</p>
+            <table class="res"><tbody>${m.lines.map(l => `<tr><td>${t(l.key)}${l.n ? ' (' + l.n + ' ' + t('linesW') + ')' : ''}</td><td class="num">${l.len != null ? fmt(l.len / 100, 1) + ' m' : ''}</td><td class="num"><b>${l.bars != null ? l.bars + ' ' + t('barsW') : l.count}</b>${l.waste != null ? `<br><small class="muted">${t('offcut')} ${fmt(l.waste / 100, 1)} m</small>` : ''}</td></tr>`).join('')}</tbody></table>
+            <h4>✂ ${t('cutPlan')} — ${t('mtOmega')}</h4><table class="res"><tbody>${m.fur.map((l, i) => `<tr><td>#${i + 1}</td><td class="num">${fmt(l.len, 0)} cm</td><td class="small">${l.full ? l.full + ' × ' + m.o.bar : ''}${l.rem > 1 ? (l.full ? ' + ' : '') + fmt(l.rem, 0) + ' ← ' + t('fromBar') + ' ' + t('offcutBar') + l.bin : ''}</td></tr>`).join('')}</tbody></table>
+            ${m.bins.omega.length ? `<p class="calcinfo">${m.bins.omega.map((bn, i) => `${t('offcutBar')}${i + 1}: ${bn.items.map(x => fmt(x.r, 0)).join(' + ')} (${t('remain')} ${fmt(bn.left, 0)})`).join(' · ')}</p>` : ''}`;
+        }
+        if (tab === 'tiles') {
+          const fl = r.floor || { L: 60, W: 60 };
+          body = `<p class="muted small">${t('tilesOptHint')} — ${fmt(fl.L, 0)}×${fmt(fl.W, 0)} cm</p><div class="g2">${inp('grout', t('groutW'))}</div>
+            <div class="row"><button class="tb pri" id="optT">✨ ${t('suggestBest')}</button></div><div id="sugT">${sugT ? sugTHtml(sugT) : ''}</div>
+            <div class="stats"><div><span>${t('fullTiles')}</span><b>${tl.full}</b></div><div><span>${t('cutTiles')}</span><b>${tl.cuts}</b></div><div><span>${t('tilesNeeded')}</span><b class="ok">${tl.need}</b></div><div><span>${t('slivers')}</span><b class="${tl.slivers ? 'bad' : 'ok'}">${tl.slivers}</b></div></div>
+            <canvas id="tlC"></canvas><p class="muted small">${t('tilesLegend')}</p>`;
+        }
         if (tab === 'elec') body = `<div class="g2">${inp('spotW', t('spotW'))}${inp('hiddenWm', t('hiddenWm'))}${inp('profWm', t('profWm'))}${inp('driverW', t('driverW'))}${inp('maxSpots', t('maxSpots'))}</div>
             <canvas id="tlC"></canvas><p class="muted small">${t('elecLegend')}${e.sw.drawn ? '' : ' · ' + t('swAuto')}</p>
             <table class="res"><thead><tr><th>${t('circuit')}</th><th>${t('load')}</th><th>${t('details')}</th></tr></thead><tbody>${e.circuits.map(c => `<tr><td>${t(c.key)}${c.n ? ' ' + c.n : ''}</td><td class="num">${fmt(c.watts, 0)} W</td><td class="small">${c.chain ? c.items + ' ' + t('spotsWord') + ' · ' + t('cableLen') + ' ≈ ' + fmt(c.cable / 100 * 1.15, 1) + ' m · ' + esc(c.codes) : fmt(c.meters, 1) + ' m · ' + t('driversN') + ': <b>' + c.drivers + ' × ' + o.driverW + 'W</b>'}</td></tr>`).join('')}</tbody></table>
             <div class="stats"><div><span>${t('totalLoad')}</span><b>${fmt(e.watts, 0)} W</b></div><div><span>${t('current')}</span><b>${fmt(e.amps, 2)} A</b></div><div><span>${t('driversN')}</span><b>${e.drivers}</b></div></div>`;
-        const pk = { boards: 'tBoards', metal: 'tMetal', elec: 'tElec' }[tab];
-        $('#tlB', bd).innerHTML = `<div class="seg">${['boards', 'metal', 'elec'].map(k => `<button data-tt="${k}" class="${tab === k ? 'on' : ''}">${t('tt_' + k)}</button>`).join('')}</div>${body}
-          <div class="row">${ck(t('inReport'), `data-inrep="${pk}"`, P.pdf && P.pdf[pk] !== false)}<span class="grow"></span><button class="tb pri" id="tlImg">📷 ${t('saveImage')}</button></div>`;
+        const pk = { boards: 'tBoards', metal: 'tMetal', elec: 'tElec', tiles: 'tTiles' }[tab];
+        $('#tlB', bd).innerHTML = `<div class="seg wrapseg">${['boards', 'metal', 'tiles', 'elec'].map(k => `<button data-tt="${k}" class="${tab === k ? 'on' : ''}">${t('tt_' + k)}</button>`).join('')}</div>${body}
+          <div class="row">${ck(t('inReport'), `data-inrep="${pk}"`, P.pdf && P.pdf[pk])}<span class="grow"></span><button class="tb pri" id="tlImg">📷 ${t('saveImage')}</button></div>`;
         const c = $('#tlC', bd), w = Math.min(900, bd.clientWidth || 380) || 380, h = Math.round(w * 0.75), dpr = 2;
         c.width = w * dpr; c.height = h * dpr; c.style.width = '100%'; const ctx = c.getContext('2d'); ctx.scale(dpr, dpr);
-        const fn = { boards: Pro.drawBoards, metal: Pro.drawMetal, elec: Pro.drawElectric }[tab], res = { boards: b, metal: m, elec: e }[tab];
+        const fn = { boards: Pro.drawBoards, metal: Pro.drawMetal, elec: Pro.drawElectric, tiles: Pro.drawTiles }[tab], res = { boards: b, metal: m, elec: e, tiles: tl }[tab];
         fn(ctx, w, h, r, res, w < 500 ? 0.8 : 1);
         $$('[data-tt]', bd).forEach(x => x.onclick = () => { tab = x.dataset.tt; draw(); });
-        $$('[data-po]', bd).forEach(i => i.onchange = () => { const k = i.dataset.po; if (k === 'size') { const [L, W] = i.value.split('x').map(Number); o.L = L; o.W = W; } else if (k === 'stagger') o.stagger = i.checked; else o[k] = num(i.value); save(); draw(); });
+        $$('[data-sys]', bd).forEach(x => x.onclick = () => { o.system = x.dataset.sys; save(); draw(); });
+        $$('[data-po]', bd).forEach(i => i.onchange = () => { const k = i.dataset.po; if (k === 'size') { const [L, Wd] = i.value.split('x').map(Number); o.L = L; o.W = Wd; } else if (k === 'stagger') o.stagger = i.checked; else if (k === 'fromEnd') o.fromEnd = i.value === '1'; else if (k === 'customL') { o.customL = num(i.value); if (o.customL >= 60 && o.customL <= 360) o.L = o.customL; else if (o.customL) { A().toast('⚠ ' + t('customLRange')); o.customL = 0; } } else o[k] = num(i.value); save(); draw(); });
         $$('[data-inrep]', bd).forEach(i => i.onchange = () => { P.pdf[i.dataset.inrep] = i.checked; save(); });
+        const ob = $('#optB', bd); if (ob) ob.onclick = () => { sugB = Pro.optimizeBoards(r, o); draw(); };
+        const ot = $('#optT', bd); if (ot) ot.onclick = () => { const fl = r.floor || { L: 60, W: 60 }; sugT = Pro.optimizeTiles(r, { L: fl.L, W: fl.W, grout: o.grout }); draw(); };
+        $$('[data-useb]', bd).forEach(x => x.onclick = () => { const sg = sugB[+x.dataset.useb]; Object.assign(o, { L: sg.L, W: 120, dir: sg.dir, stagger: sg.stagger, fromEnd: sg.fromEnd }); save(); A().toast('✓'); draw(); });
+        $$('[data-uset]', bd).forEach(x => x.onclick = () => { const sg = sugT[+x.dataset.uset]; Object.assign(o, { tRot: sg.rot, tOffU: sg.offU, tOffV: sg.offV }); save(); A().toast('✓'); draw(); });
         $('#tlImg', bd).onclick = () => { const big = document.createElement('canvas'); big.width = 2000; big.height = 1500; fn(big.getContext('2d'), 2000, 1500, r, res, 2); big.toBlob(bl => A().saveOrShare(bl, r.name + ' - ' + t('tt_' + tab) + '.png', 'image/png'), 'image/png'); };
       };
+      const sugBHtml = list => `<table class="res sug"><thead><tr><th></th><th>${t('boardSize')}</th><th>${t('boardDir')}</th><th>${t('totalBoards')}</th><th>${t('wastePct')}</th><th></th></tr></thead><tbody>${list.map((x, i) => `<tr class="${i ? '' : 'best'}"><td>${i ? '' : '⭐'}</td><td>${x.L}×120</td><td class="small">${W[x.dir].code} · ${x.stagger ? t('staggerShort') : t('straightShort')} · ${x.fromEnd ? t('startSideB') : t('startSideA')}</td><td class="num"><b>${x.sheets}</b></td><td class="num">${fmt(x.waste, 0)}%${x.tiny ? ` <small class="bad">${x.tiny} ${t('slivers')}</small>` : ''}</td><td><button class="tb pri" data-useb="${i}">${t('apply')}</button></td></tr>`).join('')}</tbody></table>`;
+      const sugTHtml = list => `<table class="res sug"><tbody>${list.slice(0, 4).map((x, i) => `<tr class="${i ? '' : 'best'}"><td>${i ? '' : '⭐'}</td><td class="small">${t('tStart_' + x.k)}${x.rot ? ' · ⟳90°' : ''}</td><td class="num"><b>${x.need}</b> ${t('tilesW')}</td><td class="num">${x.slivers ? `<span class="bad">${x.slivers} ${t('slivers')}</span>` : '✓'}</td><td><button class="tb pri" data-uset="${i}">${t('apply')}</button></td></tr>`).join('')}</tbody></table>`;
       draw();
     }, { wide: true });
   }
@@ -333,6 +360,34 @@
     return { pts: fix(j.outer), hp: (j.holes || []).filter(h => h.length >= 3).map(fix), ar: num(j.aspect) || 1.5 };
   }
 
+  // furniture design from a hand-drawn sketch on paper (dimensions written by hand)
+  async function aiCarp(canvas) {
+    const kinds = root.Carp.KINDS.join(', ');
+    const txt = await ai([imgPart(canvas), { type: 'text', text: `This is a hand-drawn furniture design on paper (Arabic or English handwriting, sizes usually in cm). Read it and return ONLY JSON:
+{"kind": one of [${kinds}], "name": short name in the language written, "W": width cm, "H": height cm, "D": depth cm (guess 60 for wardrobes, 45 for dressers if missing),
+ "doorType": "hinged"|"sliding"|"none", "plinth": cm or 0,
+ "sections": [ {"w": width cm or 0 for auto, "shelves": n, "drawers": n, "drawerH": cm, "hang": true if hanging rod, "door": "hinged"|"glass"|"none", "doors": 1|2} ... from left to right ],
+ "mirror": true/false, "notes": "anything else written"}
+Use the numbers written on the drawing; if a total width is written use it; count shelves, drawers and doors from the drawing.` }], 2500);
+    const m = txt.match(/\{[\s\S]*\}/); if (!m) throw new Error('no JSON'); const j = JSON.parse(m[0]);
+    const C = root.Carp, kind = C.KINDS.includes(j.kind) ? j.kind : 'wardrobe', d = C.defaults(kind);
+    ['W', 'H', 'D', 'plinth'].forEach(k => { if (num(j[k]) > 0 || (k === 'plinth' && j[k] === 0)) d[k] = num(j[k]); });
+    if (['hinged', 'sliding', 'none'].includes(j.doorType)) d.doorType = j.doorType;
+    if (Array.isArray(j.sections) && j.sections.length && d.sections) d.sections = j.sections.slice(0, 12).map(sc => ({ w: num(sc.w), shelves: Math.max(0, Math.round(num(sc.shelves))), drawers: Math.max(0, Math.round(num(sc.drawers))), drawerH: num(sc.drawerH) || 18, hang: !!sc.hang, door: ['hinged', 'glass', 'none'].includes(sc.door) ? sc.door : (d.doorType === 'none' ? 'none' : 'hinged'), doors: Math.min(4, Math.max(1, Math.round(num(sc.doors) || 1))) }));
+    if (j.mirror != null && 'mirror' in d) d.mirror = !!j.mirror;
+    d.name = j.name || ''; d.notes = (j.notes || '') + '\n' + t('fromSketchNote');
+    return d;
+  }
+  function sketchToDesign(after) {
+    const C = A();
+    if (!C.S.apiKey) { C.sheet('📝 ' + t('fromSketch'), `<p>${t('sketchNeedsAI')}</p><div class="row"><button class="btn pri" data-a="aiSheet">🤖 ${t('aiEnable')}</button></div>`); return; }
+    C.pickPhoto('camera').then(async c => {
+      C.toast('🤖 ' + t('aiWorking'));
+      try { const d = await aiCarp(c); d.id = C.uid(); d.sketch = C.thumb(c, 400); after(d); }
+      catch (e) { C.toast('🤖 ' + (e.message || e)); }
+    }).catch(() => {});
+  }
+
   // =====================================================================
   // 🔒 technician tap: what is here and how far from the walls
   function techTap(w, view) {
@@ -395,7 +450,7 @@
         <p class="muted small">${t('projStatus')}: <b>${t('st_' + st)}</b>${P.client && P.client.name ? ' · ' + esc(P.client.name) : ''}${q.no ? ' · ' + t('quoteT') + ' #' + q.no : ''}</p></div>`);
       const box = pg.querySelector('.box:not(#proRep)'); const anchor = box && box.querySelector('h4:nth-of-type(3)');
       const o = P.pdf, c2 = (k, label) => `<label class="sw"><input type="checkbox" data-pdf="${k}" ${o[k] !== false && o[k] ? 'checked' : ''}><span>${label}</span></label>`;
-      const extra = `<h4>🛠 ${t('siteTools')}</h4>${c2('tBoards', t('tt_boards'))}${c2('tMetal', t('tt_metal'))}${c2('tElec', t('tt_elec'))}${c2('photos', t('sitePhotos'))}${c2('variants', t('variants'))}`;
+      const extra = `<h4>🛠 ${t('siteTools')}</h4>${c2('tBoards', t('tt_boards'))}${c2('tMetal', t('tt_metal'))}${c2('tTiles', t('tt_tiles'))}${c2('tElec', t('tt_elec'))}${c2('photos', t('sitePhotos'))}${c2('variants', t('variants'))}`;
       if (anchor) anchor.insertAdjacentHTML('beforebegin', extra); else if (box) box.insertAdjacentHTML('beforeend', extra);
     } }
     if (tab === 'qty') { const pg = document.getElementById('page-qty'); if (pg && !pg.querySelector('#ptBox')) pg.insertAdjacentHTML('afterbegin', templatesBox()); }
@@ -441,5 +496,5 @@
   let pend = 0;
   const watch = () => ['page-rooms', 'page-report', 'page-qty'].forEach(id => { const el = document.getElementById(id); if (el) new MutationObserver(() => { cancelAnimationFrame(pend); pend = requestAnimationFrame(() => { try { after(); } catch (e) { console.error(e); } }); }).observe(el, { childList: true }); });
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', watch); else watch();
-  root.ProUI = { action, after, techTap, aiGypsum, ai, quoteRows, totals, biz, proj };
+  root.ProUI = { sketchToDesign, aiCarp, action, after, techTap, aiGypsum, ai, quoteRows, totals, biz, proj };
 })(window);

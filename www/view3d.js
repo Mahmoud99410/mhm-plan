@@ -77,10 +77,29 @@ function furniture(f, o) {
       box(w - 2, 4, d * 0.55, std(c.clone().lerp(new THREE.Color('#ffffff'), 0.35), 0.95), 0, 54, d * 0.2, g); break;
     }
     case 'wardrobe': {
-      box(w, h, d, body, 0, h / 2, 0, g);
-      const n = Math.max(2, Math.round(w / 50));
-      for (let i = 1; i < n; i++) box(0.6, h - 6, 0.6, dark, -w / 2 + i * w / n, h / 2, d / 2 + 0.3, g);
-      for (let i = 0; i < n; i++) box(1.5, 30, 2, std('#cbd5e1', 0.3, { metalness: 0.8 }), -w / 2 + (i + 0.5) * w / n + (i % 2 ? -w / n / 2 + 6 : w / n / 2 - 6), h / 2, d / 2 + 1.2, g);
+      const op = Object.assign({ doors: Math.max(2, Math.round(w / 50)), doorType: 'hinged', drawers: 0 }, f.opt || {}), metal = std('#cbd5e1', 0.3, { metalness: 0.8 });
+      box(w, h, d - 2, body, 0, h / 2, -1, g);
+      const dr = Math.max(0, op.drawers | 0), drH = 20, base = dr * drH;
+      for (let i = 0; i < dr; i++) { box(w - 2, drH - 1.2, 1.6, body, 0, i * drH + drH / 2, d / 2 - 0.8, g); box(Math.min(40, w * 0.3), 1.4, 2, metal, 0, i * drH + drH / 2 + 4, d / 2 + 0.6, g); }
+      const H2 = h - base, n = Math.max(1, op.doors | 0);
+      if (op.doorType === 'sliding') { // big panels on two rails
+        for (let i = 0; i < n; i++) { const pw = w / n + (n > 1 ? 4 : 0), x = -w / 2 + (i + 0.5) * w / n, z = d / 2 - (i % 2 ? 3.5 : 0.8); box(pw - 1, H2 - 2, 1.6, i % 2 ? body : dark, x, base + H2 / 2, z, g); box(1.5, H2 * 0.5, 2, metal, x + (i % 2 ? -1 : 1) * (pw / 2 - 4), base + H2 / 2, z + 1.2, g); }
+        box(w, 3, d * 0.15, metal, 0, h - 1.5, d / 2 - 2, g);
+      } else if (op.doorType === 'none') {
+        const sh = Math.max(2, Math.round(H2 / 40)); for (let i = 1; i < sh; i++) box(w - 4, 1.8, d - 6, std(c.clone().multiplyScalar(1.1), 0.7), 0, base + i * H2 / sh, 0, g);
+        box(w - 6, 2.4, 2.4, metal, 0, h - 30, 0, g);
+      } else {
+        for (let i = 0; i < n; i++) { const dw = w / n, x = -w / 2 + (i + 0.5) * dw; box(dw - 0.8, H2 - 1, 1.6, body, x, base + H2 / 2, d / 2 - 0.8, g); box(1.5, Math.min(30, H2 * 0.25), 2, metal, x + (i % 2 ? -dw / 2 + 5 : dw / 2 - 5), base + H2 / 2, d / 2 + 0.9, g); }
+      }
+      break;
+    }
+    case 'dresser': case 'chestDrawers': {
+      const op = Object.assign({ drawers: f.type === 'dresser' ? 4 : 5, mirror: f.type === 'dresser' }, f.opt || {}), metal = std('#cbd5e1', 0.3, { metalness: 0.8 });
+      const n = Math.max(1, op.drawers | 0), cols = f.type === 'dresser' && n > 3 && w >= 90 ? 2 : 1, rows = Math.ceil(n / cols), pl = 8;
+      box(w, h - pl, d - 2, body, 0, pl + (h - pl) / 2, -1, g); box(w - 4, pl, d - 6, dark, 0, pl / 2, -2, g);
+      for (let i = 0; i < n; i++) { const cI = i % cols, rI = Math.floor(i / cols), dw = w / cols, dh = (h - pl) / rows, x = -w / 2 + (cI + 0.5) * dw, y = pl + (rI + 0.5) * dh;
+        box(dw - 1, dh - 1, 1.6, body, x, y, d / 2 - 0.8, g); box(Math.min(30, dw * 0.4), 1.4, 2, metal, x, y + dh * 0.15, d / 2 + 0.6, g); }
+      if (op.mirror) { box(Math.min(w * 0.8, 90), 80, 2, std('#1f2937', 0.5), 0, h + 45, -d / 2 + 3, g); box(Math.min(w * 0.8, 90) - 6, 74, 0.6, std('#dbeafe', 0.04, { metalness: 0.95 }), 0, h + 45, -d / 2 + 4.4, g); }
       break;
     }
     case 'sofa': case 'armchair': {
@@ -121,23 +140,37 @@ function furniture(f, o) {
       const sc = new THREE.Mesh(new THREE.PlaneGeometry(w - 2, d * 0.85), std('#0b1220', 0.2, { emissive: '#1d4ed8', emissiveIntensity: 0.35 })); sc.position.set(0, d * 0.45, -d / 2 + 0.6); sc.rotation.x = -0.25; g.add(sc); break;
     }
     case 'monitor': { box(w, h - 12, 3, black, 0, 12 + (h - 12) / 2, 0, g); box(5, 12, 5, black, 0, 6, 0, g); break; }
+    case 'tvUnit': case 'wallCabinet': {
+      const op = Object.assign(f.type === 'tvUnit' ? { drawers: 2, doors: 2 } : { doors: 1, drawers: 0 }, f.opt || {}), metal = std('#cbd5e1', 0.3, { metalness: 0.8 });
+      box(w, h, d - 2, body, 0, h / 2, -1, g);
+      const nd = Math.max(0, op.drawers | 0), no = Math.max(0, op.doors | 0), cells = nd + no || 1, cw = w / cells;
+      for (let i = 0; i < cells; i++) { const x = -w / 2 + (i + 0.5) * cw, isDr = i < nd; box(cw - 1, h - 2, 1.6, isDr ? dark : body, x, h / 2, d / 2 - 0.8, g); if (isDr || no) box(isDr ? Math.min(24, cw * 0.4) : 1.4, isDr ? 1.4 : Math.min(18, h * 0.3), 2, metal, isDr ? x : x + (i % 2 ? -cw / 2 + 4 : cw / 2 - 4), isDr ? h * 0.7 : h / 2, d / 2 + 0.6, g); }
+      break;
+    }
     case 'bookshelf': {
       box(w, h, 2, body, 0, h / 2, -d / 2 + 1, g); for (const sx of [-1, 1]) box(2, h, d, body, sx * (w / 2 - 1), h / 2, 0, g);
-      const n = Math.max(2, Math.round(h / 38)); for (let i = 0; i <= n; i++) box(w, 2, d, body, 0, i * (h - 2) / n + 1, 0, g);
+      const bo = Object.assign({ shelves: 0, doors: 0 }, f.opt || {});
+      if (bo.doors > 0) { const nd = bo.doors | 0, dh = Math.min(h * 0.4, 90); for (let i = 0; i < nd; i++) box(w / nd - 1, dh, 1.6, dark, -w / 2 + (i + 0.5) * w / nd, dh / 2 + 1, d / 2 - 0.8, g); }
+      const n = bo.shelves > 0 ? Math.max(1, bo.shelves | 0) : Math.max(2, Math.round(h / 38)); for (let i = 0; i <= n; i++) box(w, 2, d, body, 0, i * (h - 2) / n + 1, 0, g);
       for (let i = 0; i < n; i++) for (let k = 0; k < 6; k++) box(3, 22 + (k % 3) * 3, d - 8, std(['#b91c1c', '#1d4ed8', '#15803d', '#a16207', '#6d28d9'][(i + k) % 5], 0.8), -w / 2 + 8 + k * (w - 16) / 6, i * (h - 2) / n + 14, 0, g);
       break;
     }
     case 'plant': { box(Math.min(w, 34), 32, Math.min(d, 34), std('#9a3412', 0.8), 0, 16, 0, g); const s = new THREE.Mesh(new THREE.SphereGeometry(Math.min(w, d) / 2, 16, 12), std('#15803d', 0.9)); s.position.y = 32 + (h - 32) / 2; s.scale.y = (h - 32) / Math.min(w, d); s.castShadow = true; g.add(s); break; }
     case 'rug': { const m = new THREE.Mesh(new THREE.BoxGeometry(w, 1, d), photoMat || std(c, 1)); m.position.y = 0.5; m.receiveShadow = true; g.add(m); photoMat = null; break; }
     case 'fridge': { box(w, h, d, std(c, 0.3, { metalness: 0.5 }), 0, h / 2, 0, g); box(w - 1, 0.5, 0.5, dark, 0, h * 0.62, d / 2 + 0.3, g); box(2, 40, 3, std('#cbd5e1', 0.3, { metalness: 0.8 }), w / 2 - 6, h * 0.8, d / 2 + 1.5, g); break; }
-    case 'kitchenBase': { box(w, h - 4, d - 2, body, 0, (h - 4) / 2, 0, g); box(w, 4, d, std('#e5e7eb', 0.25), 0, h - 2, 1, g); box(w * 0.5, 2, 1.5, std('#cbd5e1', 0.3, { metalness: 0.8 }), 0, h - 14, d / 2, g); break; }
+    case 'kitchenBase': { const op = Object.assign({ doors: 1, drawers: 0 }, f.opt || {}), metal = std('#cbd5e1', 0.3, { metalness: 0.8 }); box(w, h - 4, d - 2, body, 0, (h - 4) / 2, 0, g); box(w, 4, d, std('#e5e7eb', 0.25), 0, h - 2, 1, g);
+      const nd = Math.max(0, op.drawers | 0), dh = 18; for (let i = 0; i < nd; i++) { box(w - 1, dh - 1, 1.6, body, 0, h - 4 - (i + 0.5) * dh, d / 2, g); box(w * 0.4, 1.4, 2, metal, 0, h - 4 - (i + 0.5) * dh, d / 2 + 1.2, g); }
+      const no = Math.max(0, op.doors | 0), top = h - 4 - nd * dh; for (let i = 0; i < no; i++) { const dw = w / no; box(dw - 1, top - 10, 1.6, body, -w / 2 + (i + 0.5) * dw, 10 + (top - 10) / 2, d / 2, g); box(1.4, 14, 2, metal, -w / 2 + (i + 0.5) * dw + (i % 2 ? -dw / 2 + 4 : dw / 2 - 4), top - 14, d / 2 + 1.2, g); } break; }
     case 'bathtub': { box(w, h, d, white, 0, h / 2, 0, g); const wtr = box(w - 12, 2, d - 12, std('#7dd3fc', 0.05, { transparent: true, opacity: 0.6 }), 0, h - 6, 0, g); wtr.castShadow = false; break; }
     case 'toilet': { box(w, 40, d * 0.6, white, 0, 20, d * 0.1, g); box(w, h - 40, 18, white, 0, 40 + (h - 40) / 2, -d / 2 + 9, g); break; }
     case 'washbasin': { box(w, 15, d, white, 0, h - 7.5, 0, g); box(w * 0.4, h - 15, d * 0.4, white, 0, (h - 15) / 2, -d * 0.2, g); box(3, 18, 3, std('#cbd5e1', 0.2, { metalness: 0.9 }), 0, h + 9, -d / 2 + 6, g); break; }
     case 'shower': { box(w, 4, d, white, 0, 2, 0, g); const gl = std('#bae6fd', 0.05, { transparent: true, opacity: 0.25 }); box(w, h, 1, gl, 0, h / 2, d / 2, g); box(1, h, d, gl, w / 2, h / 2, 0, g); break; }
     case 'nightstand': {
-      box(w, h, d, body, 0, h / 2, 0, g); box(w - 4, 0.5, 0.5, dark, 0, h * 0.55, d / 2 + 0.3, g);
-      const lamp = new THREE.Mesh(new THREE.CylinderGeometry(9, 12, 22, 20), std('#fef3c7', 0.9, { emissive: '#fde68a', emissiveIntensity: 0.6 })); lamp.position.y = h + 30; g.add(lamp); break;
+      const op = Object.assign({ drawers: 2, lamp: false }, f.opt || {}), n = Math.max(0, op.drawers | 0), metal = std('#cbd5e1', 0.3, { metalness: 0.8 });
+      box(w, h, d - 2, body, 0, h / 2, -1, g);
+      for (let i = 0; i < n; i++) { const dh = (h - 4) / n, y = 2 + (i + 0.5) * dh; box(w - 2, dh - 1, 1.6, body, 0, y, d / 2 - 0.8, g); box(Math.min(20, w * 0.4), 1.2, 2, metal, 0, y, d / 2 + 0.6, g); }
+      if (op.lamp) { box(4, 22, 4, metal, 0, h + 11, 0, g); const lamp = new THREE.Mesh(new THREE.CylinderGeometry(9, 12, 18, 20), std('#fef3c7', 0.9, { emissive: '#fde68a', emissiveIntensity: 0.6 })); lamp.position.y = h + 30; g.add(lamp); }
+      break;
     }
     case 'curtain': { const geo = new THREE.PlaneGeometry(w, h, 40, 1); const pos = geo.attributes.position; for (let i = 0; i < pos.count; i++) pos.setZ(i, Math.sin(pos.getX(i) / 7) * 4); geo.computeVertexNormals(); const m = new THREE.Mesh(geo, std(c, 0.95, { side: THREE.DoubleSide })); m.position.y = h / 2; g.add(m); break; }
     case 'stairs': buildStairs(f, g, o); break;
