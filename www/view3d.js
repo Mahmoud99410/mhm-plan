@@ -524,8 +524,39 @@ function buildRooms(rooms, o, onTex) {
         if (show && dyn < DYN_MAX) { const cc = G.centroid(pf.line); const pl = new THREE.PointLight(col, 2, 0, 2); pl.position.set(cc.x, pf.y - 70, -cc.y); grp.add(pl); dyn++; }
       }
     }
+    // MAGNETIC track: black/white channel with spot, linear and grille modules
+    if (o.lights !== false && window.Ceil && window.Ceil.magneticModules && r.lights && r.lights.magnetic && r.lights.magnetic.on) {
+      const mg = r.lights.magnetic, M = window.Ceil.magneticModules(r), body = std(mg.color || '#111827', 0.35, { metalness: 0.4 }), col = lightHex(mg.lightColor || 'warm');
+      const glow = new THREE.MeshBasicMaterial({ color: col, toneMapped: false }), drop = mg.mount === 'suspended' ? 45 : mg.mount === 'surface' ? 4 : 0;
+      for (const l of M.lines) {
+        lit = true; const y = l.y - drop;
+        grp.add(ribbon(l.line, l.closed, 3, 'center', y - 0.2, std(mg.color || '#111827', 0.4)));
+        if (drop) grp.add(ribbon(l.line, l.closed, 3, 'center', y - 0.5, body));
+        if (mg.mount === 'suspended') { const P2 = l.closed ? l.line.concat([l.line[0]]) : l.line; for (let i = 0; i < P2.length; i++) { const p = P2[i]; box(0.3, drop, 0.3, body, p.x, y + drop / 2, -p.y, grp); } }
+        if (o.ceiling && dyn < DYN_MAX) { const cc = G.centroid(l.line); const pl = new THREE.PointLight(col, 3, 0, 2); pl.position.set(cc.x, y - 40, -cc.y); grp.add(pl); dyn++; }
+      }
+      for (const m of M.mods) {
+        const g2 = new THREE.Group(), y = m.lineY - drop; g2.position.set(m.x, y, -m.y); g2.rotation.y = m.ang;
+        if (m.kind === 'spot') { const c = new THREE.Mesh(new THREE.CylinderGeometry(2.6, 2.6, 9, 16), body); c.position.y = -5; g2.add(c); const f = new THREE.Mesh(new THREE.CircleGeometry(2, 16), glow); f.rotation.x = Math.PI / 2; f.position.y = -9.6; g2.add(f); }
+        else if (m.kind === 'linear') { box(60, 1.2, 2.4, body, 0, -0.8, 0, g2); box(58, 0.4, 1.6, glow, 0, -1.6, 0, g2); }
+        else { box(28, 2, 2.6, body, 0, -1.2, 0, g2); for (let k = 0; k < 6; k++) box(2.6, 0.4, 1.6, glow, -11 + k * 4.4, -2.4, 0, g2); }
+        grp.add(g2);
+      }
+    }
     if (!lit && dyn < DYN_MAX) { const cen = G.centroid(r.corners); const pl = new THREE.PointLight('#fff4e0', 6, 0, 2); pl.position.set(cen.x, H - 25, -cen.y); grp.add(pl); dyn++; }
     if (o.furniture !== false) for (const f of r.furniture || []) grp.add(furniture(f, o));
+    if (o.dims) { // measurements shown inside the room: walls, openings, furniture, ceiling, tablos
+      const T = k => (window.t ? window.t(k) : k), fm = v => G.fmtNum(v);
+      const lab = (txt, bg, size, x, y, z) => { const sp = textSprite(txt, '#fff', bg, size); sp.material.depthTest = true; sp.renderOrder = 5; sp.position.set(x, y, -z); grp.add(sp); };
+      const W = G.walls(r), n0 = r.corners.length;
+      W.forEach((w, i) => { const a = r.corners[i], b = r.corners[(i + 1) % n0], o2 = G.outward(a, b), mx = (a.x + b.x) / 2 - o2.x * 45, my = (a.y + b.y) / 2 - o2.y * 45; lab(w.code + '  ' + fm(w.length) + ' × ' + fm(H), '#0f766e', 13, mx, H * 0.62, my); });
+      for (const op of r.openings || []) { const w = W[op.wall]; if (!w) continue; const ux = (w.b.x - w.a.x) / w.length, uy = (w.b.y - w.a.y) / w.length, o2 = G.outward(w.a, w.b), k = op.right + op.width / 2;
+        lab(fm(op.width) + ' × ' + fm(op.height) + (op.bottom > 0 ? '  ↑' + fm(op.bottom) : ''), op.kind === 'door' ? '#c2410c' : '#0284c7', 10, w.a.x + ux * k - o2.x * 30, op.bottom + op.height + 10, w.a.y + uy * k - o2.y * 30); }
+      for (const f of r.furniture || []) lab(fm(f.w) + '×' + fm(f.d) + '×' + fm(f.h), '#7c3aed', 9, f.x, (f.z || 0) + f.h + 10, f.y);
+      for (const it of r.ceilItems || []) lab('▭ ' + fm(it.w) + '×' + fm(it.d), '#475569', 9, it.x, H - (it.drop || 20) - 14, it.y);
+      const c = G.centroid(r.corners), fr = window.Lights ? window.Lights.frame(r) : null;
+      lab(T('ceiling') + (fr ? '  ' + fm(fr.W) + '×' + fm(fr.H) : '') + '  ↕ ' + fm(H), '#334155', 12, c.x, H - 40, c.y);
+    }
     if (o.labels && o.names !== false) { const c = G.centroid(r.corners); const s = textSprite(r.name, '#0f172a', 'rgba(255,255,255,0.85)', 20); s.position.set(c.x, 8, -c.y); grp.add(s); }
   }
   return { grp };
@@ -633,7 +664,7 @@ const View3D = {
     if (this.root) { this.scene.remove(this.root); dispose(this.root); }
     const o = Object.assign({}, this.opts, { mobile: /Android|iPhone/i.test(navigator.userAgent) });
     const walk = this.mode === 'walk';
-    if (walk) { o.ceiling = true; o.labels = false; o.columns = false; }
+    if (walk) { o.ceiling = true; o.labels = false; o.columns = false; } else o.dims = false;
     this.root = new THREE.Group(); this.root.add(buildRooms(this.rooms, o, () => this.rebuild(false)).grp); this.root.scale.setScalar(0.01); this.scene.add(this.root);
     const wr = walk && ((this.walk.room && this.rooms.find(x => x.id === this.walk.room)) || this.rooms[0]);
     const sky = walk && wr && wr.outdoor;

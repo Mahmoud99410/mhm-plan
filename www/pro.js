@@ -206,6 +206,47 @@
     return { o, sw, circuits, watts, amps: watts / o.volt, drivers: circuits.reduce((t, c) => t + (c.drivers || 0), 0) };
   }
 
+  // ---------- wiring: circuits per socket, cable size and breaker from the load ----------
+  const LOADS = { socket: 300, socket2: 500, usb: 60, tvPoint: 200, netPoint: 0, acPoint: 2500, heaterPoint: 3000, ovenPoint: 4000, washerPoint: 2200, power3: 3500, switch: 0, switch2: 0 };
+  const DEDICATED = ['acPoint', 'heaterPoint', 'ovenPoint', 'washerPoint', 'power3'];
+  // design current = load / 230 V × 1.25 → smallest copper size and breaker that carry it
+  const SIZES = [[10, 1.5, 10], [16, 2.5, 16], [20, 4, 20], [25, 4, 25], [32, 6, 32], [40, 10, 40], [63, 16, 63], [80, 25, 80], [100, 35, 100]];
+  function sizeFor(watts, volt) { const I = watts / (volt || 230) * 1.25; const s = SIZES.find(x => I <= x[0]) || SIZES[SIZES.length - 1]; return { I: watts / (volt || 230), mm2: s[1], breaker: s[2] }; }
+  function wiring(room, o) {
+    o = Object.assign({ perCircuit: 8, volt: 230, slack: 30, cores: 3 }, o || {});
+    const W = G.walls(room), n = room.corners.length, H = room.height, per = G.perimeter(room.corners);
+    // position of a point along the room's perimeter (cm from corner A)
+    const cum = [0]; W.forEach((w, i) => cum.push(cum[i] + w.length));
+    const posOf = (wall, along) => cum[wall] + Math.max(0, Math.min(W[wall].length, along));
+    const e = electric(room); // reuses the switch / feed point beside the door
+    let feedPos = 0; { let best = Infinity; W.forEach((w, i) => { const ux = (w.b.x - w.a.x) / w.length, uy = (w.b.y - w.a.y) / w.length, a = (e.sw.x - w.a.x) * ux + (e.sw.y - w.a.y) * uy, px = w.a.x + ux * a, py = w.a.y + uy * a, d = Math.hypot(e.sw.x - px, e.sw.y - py); if (d < best && a >= -1 && a <= w.length + 1) { best = d; feedPos = posOf(i, a); } }); }
+    const route = p => { const d = Math.abs(p - feedPos); return Math.min(d, per - d); }; // along the walls, the shorter way round
+    const pts = (room.sockets || []).filter(so => W[so.wall] && (LOADS[so.kind] || so.load) && !/^switch/.test(so.kind)).map(so => ({ so, pos: posOf(so.wall, so.right), load: so.load != null && so.load !== '' ? +so.load : LOADS[so.kind] || 0, dedicated: so.dedicated || DEDICATED.includes(so.kind) }));
+    const circuits = [];
+    const general = pts.filter(p => !p.dedicated).sort((a, b) => route(a.pos) - route(b.pos));
+    for (let i = 0; i < general.length; i += o.perCircuit) {
+      const grp = general.slice(i, i + o.perCircuit), load = grp.reduce((t, p) => t + p.load, 0);
+      const runH = Math.max(...grp.map(p => route(p.pos))) + (grp.length - 1) * 20, drops = grp.reduce((t, p) => t + (H - (p.so.z || 30)) * 2, 0);
+      const sz = sizeFor(load, o.volt); // general socket circuits: at least 2.5 mm² on a 16 A breaker
+      circuits.push({ key: 'wcSockets', n: circuits.length + 1, items: grp.map(p => p.so.code || p.so.kind), pos: grp.map(p => p.pos), load, mm2: Math.max(2.5, sz.mm2), breaker: Math.max(16, sz.breaker), route: runH + drops + o.slack });
+    }
+    for (const p of pts.filter(x => x.dedicated)) { const sz = sizeFor(p.load, o.volt); circuits.push({ key: 'wcDedicated', kind: p.so.kind, items: [p.so.code || p.so.kind], pos: [p.pos], load: p.load, mm2: Math.max(2.5, sz.mm2), breaker: sz.breaker, I: sz.I, route: route(p.pos) + (H - (p.so.z || 30)) + o.slack }); }
+    // lighting circuits from the lighting calculation
+    for (const c of e.circuits) circuits.push({ key: 'wcLight', sub: c.key, items: [c.codes || ''], load: c.watts, mm2: 1.5, breaker: 10, route: (c.cable || 300) + 100 });
+    const byMm = {}; circuits.forEach(c => { byMm[c.mm2] = (byMm[c.mm2] || 0) + c.route * o.cores; });
+    const load = circuits.reduce((t, c) => t + c.load, 0);
+    return { o, circuits, load, wireByMm: byMm, conduit: circuits.reduce((t, c) => t + c.route, 0), feed: e.sw, feedPos, per, cum };
+  }
+  // the whole house: main feeder from the total load with a diversity factor
+  function wiringHouse(rooms, o) {
+    o = Object.assign({ diversity: 0.6, volt: 230 }, o || {});
+    const per = rooms.filter(r => !r.outdoor).map(r => ({ room: r, w: wiring(r, o) }));
+    const load = per.reduce((t, x) => t + x.w.load, 0), demand = load * o.diversity, m0 = sizeFor(demand, o.volt), main = { I: m0.I, mm2: Math.max(10, m0.mm2), breaker: Math.max(40, m0.breaker) }; // a dwelling's main line: at least 10 mm² / 40 A
+    const byMm = {}; per.forEach(x => Object.entries(x.w.wireByMm).forEach(([k, v]) => { byMm[k] = (byMm[k] || 0) + v; }));
+    const breakers = {}; per.forEach(x => x.w.circuits.forEach(c => { breakers[c.breaker] = (breakers[c.breaker] || 0) + 1; }));
+    return { per, load, demand, main, wireByMm: byMm, breakers, circuits: per.reduce((t, x) => t + x.w.circuits.length, 0) };
+  }
+
   // ---------- drawings (browser) ----------
   function frameView(room, w, h, pad) {
     const A = axes(room), s = Math.min((w - 2 * pad) / A.W, (h - 2 * pad) / A.H), ox = (w - A.W * s) / 2 - A.u0 * s, oy = (h + A.H * s) / 2 + A.v0 * s;
@@ -255,6 +296,26 @@
     const [x, y] = V.X(res.sw); ctx.fillStyle = '#7c3aed'; ctx.fillRect(x - 9 * fs, y - 9 * fs, 18 * fs, 18 * fs); ctx.fillStyle = '#fff'; ctx.font = `bold ${10 * fs}px system-ui`; ctx.fillText('SW', x, y);
   }
 
-  const api = { axes, boards, metal, packBars, checkMetal, optimizeBoards, tiles, optimizeTiles, drawTiles, electric, drawBoards, drawMetal, drawElectric };
+  // circuits drawn along the walls from the feed point (the shorter way round)
+  function drawWiring(ctx, w, h, room, res, fs) {
+    fs = fs || 1; const V = frameView(room, w, h, 60 * fs); base(ctx, room, V, fs);
+    const W = G.walls(room), n = W.length, cum = res.cum, per = res.per;
+    const at = pos => { pos = ((pos % per) + per) % per; let i = 0; while (i < n - 1 && cum[i + 1] <= pos) i++; const wl = W[i], k = (pos - cum[i]) / wl.length; return { x: wl.a.x + (wl.b.x - wl.a.x) * k, y: wl.a.y + (wl.b.y - wl.a.y) * k }; };
+    const route = (p0, p1) => { let d = p1 - p0; if (Math.abs(d) > per / 2) d -= Math.sign(d) * per; const pts = [at(p0)], step = Math.sign(d); for (let i = 0; i <= n; i++) { const c = cum[i] % per; const rel = ((c - p0) * step + per) % per; if (rel > 0.5 && rel < Math.abs(d) - 0.5) pts.push({ pos: rel }); } const out = [at(p0)].concat(pts.slice(1).sort((a, b) => a.pos - b.pos).map(q => at(p0 + step * q.pos))); out.push(at(p1)); return out; };
+    const cols = ['#dc2626', '#2563eb', '#16a34a', '#9333ea', '#ea580c', '#0891b2', '#be185d'];
+    const ins = (p, k) => { const c = G.centroid(room.corners), dx = c.x - p.x, dy = c.y - p.y, L = Math.hypot(dx, dy) || 1; return { x: p.x + dx / L * k, y: p.y + dy / L * k }; };
+    res.circuits.filter(c => c.pos).forEach((c, ci) => {
+      const col = cols[ci % cols.length], off = 8 + ci * 7, order = c.pos.slice().sort((a, b) => { const r = p => { const d = Math.abs(p - res.feedPos); return Math.min(d, per - d); }; return r(a) - r(b); });
+      let prev = res.feedPos; ctx.strokeStyle = col; ctx.lineWidth = 2.5 * fs; ctx.setLineDash(c.key === 'wcDedicated' ? [] : [7 * fs, 4 * fs]);
+      for (const p of order) { const pts = route(prev, p).map(q => ins(q, off)); ctx.beginPath(); pts.forEach((q, i) => { const [x, y] = V.X(q); i ? ctx.lineTo(x, y) : ctx.moveTo(x, y); }); ctx.stroke(); prev = p; }
+      ctx.setLineDash([]);
+      order.forEach(p => { const [x, y] = V.X(at(p)); ctx.beginPath(); ctx.arc(x, y, 9 * fs, 0, 7); ctx.fillStyle = '#fff'; ctx.fill(); ctx.strokeStyle = col; ctx.lineWidth = 3 * fs; ctx.stroke(); });
+      const lab = at(order[order.length - 1]), [lx, ly] = V.X(ins(lab, 40 + ci * 6)); ctx.font = `bold ${12 * fs}px system-ui`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      const txt = c.mm2 + 'mm² · ' + c.breaker + 'A'; const tw = ctx.measureText(txt).width + 10 * fs; ctx.fillStyle = col; ctx.fillRect(lx - tw / 2, ly - 10 * fs, tw, 20 * fs); ctx.fillStyle = '#fff'; ctx.fillText(txt, lx, ly);
+    });
+    const [x, y] = V.X(res.feed); ctx.fillStyle = '#7c3aed'; ctx.fillRect(x - 11 * fs, y - 11 * fs, 22 * fs, 22 * fs); ctx.fillStyle = '#fff'; ctx.font = `bold ${10 * fs}px system-ui`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText('DB', x, y);
+  }
+
+  const api = { drawWiring, LOADS, DEDICATED, sizeFor, wiring, wiringHouse, axes, boards, metal, packBars, checkMetal, optimizeBoards, tiles, optimizeTiles, drawTiles, electric, drawBoards, drawMetal, drawElectric };
   if (node) module.exports = api; else root.Pro = Object.assign(root.Pro || {}, api);
 })(typeof window !== 'undefined' ? window : globalThis);

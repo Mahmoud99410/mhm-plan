@@ -36,6 +36,14 @@ public class ArScanPlugin extends Plugin {
         startActivityForResult(call, i, "scanResult");
     }
 
+    @PluginMethod
+    public void measure(PluginCall call) {
+        Intent i = new Intent(getContext(), ArScanActivity.class);
+        i.putExtra("lang", call.getString("lang", "ar"));
+        i.putExtra("mode", "measure");
+        startActivityForResult(call, i, "scanResult");
+    }
+
     @ActivityCallback
     private void scanResult(PluginCall call, ActivityResult result) {
         if (call == null) return;

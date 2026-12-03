@@ -222,6 +222,43 @@
     return out;
   }
 
+  // MAGNETIC track lighting (ماجنتك): black/white low-voltage track set into or onto the ceiling, with spot / linear / grille modules
+  function magnetic(r, ds) {
+    const mg = r.lights && r.lights.magnetic; if (!mg || !mg.on) return [];
+    ds = ds || design(r); const out = [];
+    if (mg.layout === 'drawn') for (const ln of r.magLines || []) { if (ln.pts && ln.pts.length > 1) out.push({ line: ln.pts, closed: !!ln.closed, id: ln.id }); }
+    else if (mg.layout === 'lines') {
+      const F = Lt().frame(r), n = Math.max(1, Math.round(mg.lines || 2)), off = Math.max(20, mg.offset || 40), along = F.W >= F.H ? 'u' : 'v';
+      for (let i = 0; i < n; i++) {
+        const t0 = (i + 1) / (n + 1);
+        if (along === 'u') { const v = F.v0 + F.H * t0; out.push({ line: [F.toW(F.u0 + off, v), F.toW(F.u1 - off, v)], closed: false }); }
+        else { const u = F.u0 + F.W * t0; out.push({ line: [F.toW(u, F.v0 + off), F.toW(u, F.v1 - off)], closed: false }); }
+      }
+    } else out.push({ line: G.offsetPoly(r.corners, -Math.max(15, mg.offset || 40)), closed: true });
+    out.forEach(o => { o.y = heightAt(r, G.centroid(o.line), ds); o.length = o.closed ? G.perimeter(o.line) : o.line.reduce((a, p, i) => i ? a + G.dist(o.line[i - 1], p) : 0, 0); });
+    return out;
+  }
+  // modules along the magnetic lines: explicit counts spread by length, or automatic (one every ~80 cm, alternating spot / linear)
+  function magneticModules(r) {
+    const mg = r.lights.magnetic, lines = magnetic(r); if (!lines.length) return { lines, mods: [] };
+    const total = lines.reduce((t, l) => t + l.length, 0), mods = [];
+    const want = { spot: +mg.spots || 0, linear: +mg.linear || 0, grille: +mg.grille || 0 };
+    const auto = !want.spot && !want.linear && !want.grille;
+    if (auto) { const n = Math.max(1, Math.floor(total / 80)); want.spot = Math.ceil(n / 2); want.linear = Math.floor(n / 2); }
+    // kinds alternate along the line (round robin)
+    const kinds = [], pools = Object.assign({}, want), total0 = want.spot + want.linear + want.grille;
+    while (kinds.length < total0) for (const k of ['spot', 'linear', 'grille']) if (pools[k]-- > 0) kinds.push(k);
+    let idx = 0; const N = kinds.length;
+    lines.forEach(l => {
+      const n = Math.round(N * l.length / total) || (idx < N ? 1 : 0);
+      const segs = []; const P = l.closed ? l.line.concat([l.line[0]]) : l.line; let acc = 0;
+      for (let i = 1; i < P.length; i++) { const L = G.dist(P[i - 1], P[i]); segs.push({ a: P[i - 1], b: P[i], s: acc, L }); acc += L; }
+      for (let j = 0; j < n && idx < N; j++, idx++) { const d = (j + 0.5) * acc / n, sg = segs.find(x => d <= x.s + x.L) || segs[segs.length - 1], f = (d - sg.s) / (sg.L || 1);
+        mods.push({ kind: kinds[idx], x: sg.a.x + (sg.b.x - sg.a.x) * f, y: sg.a.y + (sg.b.y - sg.a.y) * f, ang: Math.atan2(sg.b.y - sg.a.y, sg.b.x - sg.a.x), lineY: l.y }); }
+    });
+    return { lines, mods, total };
+  }
+
   // spotlights placed under each tablo (evenly inside its shape)
   function tabloSpots(r) {
     const pts = [];
@@ -251,6 +288,6 @@
     return a;
   }
 
-  const api = { PROFILE_TYPES, profiles, DESIGNS, TABLOS, design, tabloOutline, tabloLocal, heightAt, coves, tabloSpots, extraArea };
+  const api = { magnetic, magneticModules, PROFILE_TYPES, profiles, DESIGNS, TABLOS, design, tabloOutline, tabloLocal, heightAt, coves, tabloSpots, extraArea };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.Ceil = api;
 })(typeof window !== 'undefined' ? window : globalThis);

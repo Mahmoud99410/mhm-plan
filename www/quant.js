@@ -23,6 +23,12 @@
         compound: { on: true, rate: 0.5, bag: 20, price: 0 },
         hangers: { on: false, rate: 1, price: 0 },
         installPrice: 0, materials: true,
+        // exact take-off from each room's board plan and metal frame (site tools) instead of per-m² estimates
+        detailed: false, boardType: 'regular', boardTypes: { regular: { price: 0 }, moisture: { price: 0 }, fire: { price: 0 } },
+        omega: { type: 't05', bar: 300, prices: { t04: 0, t05: 0, t06: 0 } },
+        cch: { bar: 300, cut: 40, price: 0 },            // C-channel: hangers cut from bars + the angle round the walls
+        track: { bar: 300, price: 0 },                   // bendable track for curved designs
+        screwTypes: { gypsum: { per: 1000, price: 0 }, metal: { per: 1000, price: 0 }, anchor: { per: 100, price: 0 } },
         sel: {},
       },
       paint: {
@@ -38,9 +44,12 @@
       },
       ceramic: { on: false, tileL: 30, tileW: 60, from: 0, to: 240, waste: 10, deduct: true, price: 0, priceUnit: 'm2', sel: {} },
       plaster: { on: false, thick: 2, deduct: true, price: 0, sel: {} },
-      lighting: { on: true, spotPrice: 0, stripPrice: 0, profilePrice: 0, engravedPrice: 0, engravedLedPrice: 0 },
+      lighting: { on: true, spotPrice: 0, stripPrice: 0, profilePrice: 0, engravedPrice: 0, engravedLedPrice: 0, magTrackPrice: 0, magSpotPrice: 0, magLinearPrice: 0, magGrillePrice: 0, magDriverPrice: 0 },
+      // labour only, per unit; can be shown apart from materials or merged into one total
+      labor: { on: false, merge: false, gypsumM2: 0, paintM2: 0, tilesM2: 0, ceramicM2: 0, spotPc: 0, hiddenM: 0, profileM: 0, magneticM: 0, socketPc: 0, wireM: 0 },
+      view: 'all',
       cladding: { on: true, installPrice: 0 },
-      electric: { on: true, prices: {} },
+      electric: { on: true, prices: {}, wiring: { on: false, diversity: 0.6, prices: { m1_5: 0, m2_5: 0, m4: 0, m6: 0, m10: 0, m16: 0 }, conduitPrice: 0, breakerPrice: 0 } },
       blocks: { on: false, blockL: 40, blockH: 20, joint: 1, waste: 5, deduct: true, price: 0, sel: {} },
     };
   }
@@ -158,22 +167,26 @@
       const boards = ceil((ceilA + wallA) * g.layers * (1 + g.waste / 100) / (g.boardL * g.boardW));
       const mp = v => (g.materials === false ? 0 : v);
       const gStart = lines.length;
-      lines.push(line('gypsum', 'gypsumBoards', boards, 'pc', mp(g.price), { note: G.fmtNum(g.boardL) + '×' + G.fmtNum(g.boardW) + ' cm · ' + g.layers + 'x' }));
-      lines.push(line('gypsum', 'gypsumArea', +total.toFixed(2), 'm2', 0));
       const sheetA = total * g.layers;
-      if (g.profiles.on) {
-        const m = ceilA / M2 * g.profiles.ceilRate + studs / 100;
-        lines.push(line('gypsum', 'profilesM', +m.toFixed(1), 'm', 0));
-        lines.push(line('gypsum', 'profilesBars', ceil(m * 100 / g.profiles.barL), 'bar', g.profiles.price, { note: G.fmtNum(g.profiles.barL) + ' cm' }));
+      if (g.detailed && Pro()) detailedGypsum(project, calc, lines, indoor, mp);
+      else {
+        lines.push(line('gypsum', 'gypsumBoards', boards, 'pc', mp(g.price), { note: G.fmtNum(g.boardL) + '×' + G.fmtNum(g.boardW) + ' cm · ' + g.layers + 'x' }));
+        if (g.profiles.on) {
+          const m = ceilA / M2 * g.profiles.ceilRate + studs / 100;
+          lines.push(line('gypsum', 'profilesM', +m.toFixed(1), 'm', 0));
+          lines.push(line('gypsum', 'profilesBars', ceil(m * 100 / g.profiles.barL), 'bar', g.profiles.price, { note: G.fmtNum(g.profiles.barL) + ' cm' }));
+        }
+        if (g.screws.on) lines.push(line('gypsum', 'screws', ceil(sheetA * g.screws.rate / g.screws.box), 'box', g.screws.price, { note: g.screws.box + ' pc' }));
+        if (g.hangers.on && ceilA > 0) lines.push(line('gypsum', 'hangers', ceil(ceilA / M2 * g.hangers.rate), 'pc', g.hangers.price));
       }
-      if (g.screws.on) lines.push(line('gypsum', 'screws', ceil(sheetA * g.screws.rate / g.screws.box), 'box', g.screws.price, { note: g.screws.box + ' pc' }));
+      lines.push(line('gypsum', 'gypsumArea', +total.toFixed(2), 'm2', 0));
       if (g.tape.on) lines.push(line('gypsum', 'tape', ceil(total * g.tape.rate / g.tape.roll), 'roll', g.tape.price, { note: g.tape.roll + ' m' }));
       if (g.compound.on) lines.push(line('gypsum', 'compound', ceil(total * g.compound.rate / g.compound.bag), 'bag', g.compound.price, { note: g.compound.bag + ' kg' }));
-      if (g.hangers.on && ceilA > 0) lines.push(line('gypsum', 'hangers', ceil(ceilA / M2 * g.hangers.rate), 'pc', g.hangers.price));
       if (g.materials === false) for (let k = gStart; k < lines.length; k++) { lines[k].price = 0; lines[k].cost = 0; }
       const matCost = lines.slice(gStart).reduce((a, l) => a + l.cost, 0);
-      if (matCost > 0 && boards > 0) lines.push(line('gypsum', 'costPerBoard', +(matCost / boards).toFixed(2), 'money', 0));
-      if (g.installPrice > 0) lines.push(line('gypsum', 'gypsumInstall', +total.toFixed(2), 'm2', g.installPrice));
+      const nb = lines.slice(gStart).filter(l => /^gypsumBoards/.test(l.key)).reduce((a, l) => a + l.qty, 0);
+      if (matCost > 0 && nb > 0) lines.push(line('gypsum', 'costPerBoard', +(matCost / nb).toFixed(2), 'money', 0));
+      if (g.installPrice > 0) lines.push(line('gypsum', 'gypsumInstall', +total.toFixed(2), 'm2', g.installPrice, { kind: 'lab' }));
     }
 
     // ---- paint ----
@@ -199,9 +212,9 @@
       const A = +m2.toFixed(2);
       if (p.combined && p.combined.on) lines.push(line('paint', 'paintCombined', A, 'm2', p.combined.price, { note: p.coats + 'x' + (p.putty && p.putty.on ? ' + ' + p.putty.coats + 'x' : '') }));
       else {
-        if (p.putty && p.putty.on) lines.push(line('paint', 'puttyWork', A, 'm2', p.putty.price, { note: p.putty.coats + 'x' }));
-        if (p.sealer && p.sealer.on) lines.push(line('paint', 'sealerWork', A, 'm2', p.sealer.price, { note: p.sealer.coats + 'x' }));
-        if (p.labor && p.labor.on) lines.push(line('paint', 'paintLabor', A, 'm2', p.labor.price, { note: p.coats + 'x' }));
+        if (p.putty && p.putty.on) lines.push(line('paint', 'puttyWork', A, 'm2', p.putty.price, { note: p.putty.coats + 'x', kind: 'lab' }));
+        if (p.sealer && p.sealer.on) lines.push(line('paint', 'sealerWork', A, 'm2', p.sealer.price, { note: p.sealer.coats + 'x', kind: 'lab' }));
+        if (p.labor && p.labor.on) lines.push(line('paint', 'paintLabor', A, 'm2', p.labor.price, { note: p.coats + 'x', kind: 'lab' }));
       }
       if (p.gypsum && p.gypsum.on && !p.gypsum.merge && gyp > 0) lines.push(line('paint', 'gypsumPaint', +gyp.toFixed(2), 'm2', p.gypsum.price));
     }
@@ -258,7 +271,7 @@
         info.cladding = { per };
         lines.push(line('cladding', 'claddingArea', +(area / M2).toFixed(2), 'm2', 0));
         lines.push(Object.assign(line('cladding', 'claddingPanels', panels, 'pc', 0), { cost, note: per.map(p => p.size).filter((v, i, a) => a.indexOf(v) === i).join(', ') }));
-        if (calc.cladding.installPrice > 0) lines.push(line('cladding', 'claddingInstall', +(area / M2).toFixed(2), 'm2', calc.cladding.installPrice));
+        if (calc.cladding.installPrice > 0) lines.push(line('cladding', 'claddingInstall', +(area / M2).toFixed(2), 'm2', calc.cladding.installPrice, { kind: 'lab' }));
       }
     }
     // ---- electrical points ----
@@ -281,8 +294,75 @@
       if (eng) { lines.push(line('lighting', 'engravedM', +(eng / 100).toFixed(2), 'm', li.engravedPrice || 0)); lines.push(line('lighting', 'engravedLedM', +(engLed / 100).toFixed(2), 'm', li.engravedLedPrice || 0)); }
     }
 
+    // ---- magnetic track lighting ----
+    if (calc.lighting && calc.lighting.on && Cl() && Cl().magneticModules) {
+      const li = calc.lighting; let tr = 0, sp = 0, ln = 0, gr = 0, W = 0;
+      for (const r of indoor) { if (!(r.lights && r.lights.magnetic && r.lights.magnetic.on)) continue; const M = Cl().magneticModules(r), mg = r.lights.magnetic; tr += M.total || 0;
+        for (const m of M.mods) { if (m.kind === 'spot') { sp++; W += mg.spotW; } else if (m.kind === 'linear') { ln++; W += mg.linearW; } else { gr++; W += mg.grilleW; } } }
+      if (tr) {
+        lines.push(line('lighting', 'magTrackM', +(tr / 100).toFixed(2), 'm', li.magTrackPrice || 0));
+        if (sp) lines.push(line('lighting', 'magSpots', sp, 'pc', li.magSpotPrice || 0));
+        if (ln) lines.push(line('lighting', 'magLinear', ln, 'pc', li.magLinearPrice || 0));
+        if (gr) lines.push(line('lighting', 'magGrille', gr, 'pc', li.magGrillePrice || 0));
+        lines.push(line('lighting', 'magDrivers', Math.max(1, Math.ceil(W / 160)), 'pc', li.magDriverPrice || 0, { note: '48V 200W · ' + Math.round(W) + ' W' }));
+      }
+    }
+    // ---- wiring: cable per size, conduit, breakers ----
+    if (calc.electric && calc.electric.on && calc.electric.wiring && calc.electric.wiring.on && Pro()) {
+      const wc = calc.electric.wiring, H = Pro().wiringHouse(rooms, { diversity: wc.diversity || 0.6 });
+      info.wiring = H;
+      Object.keys(H.wireByMm).sort((a, b) => a - b).forEach(mm => lines.push(line('electric', 'wireMm', +(H.wireByMm[mm] / 100).toFixed(1), 'm', (wc.prices || {})['m' + String(mm).replace('.', '_')] || 0, { note: mm + ' mm²' })));
+      const conduit = H.per.reduce((a, x) => a + x.w.conduit, 0);
+      lines.push(line('electric', 'conduitM', +(conduit / 100).toFixed(1), 'm', wc.conduitPrice || 0));
+      Object.keys(H.breakers).sort((a, b) => a - b).forEach(A => lines.push(line('electric', 'breakers', H.breakers[A], 'pc', wc.breakerPrice || 0, { note: A + ' A' })));
+      lines.push(line('electric', 'mainFeeder', 1, 'pc', 0, { note: H.main.mm2 + ' mm² · ' + H.main.breaker + ' A · ' + Math.round(H.demand) + ' W' }));
+    }
+    // ---- labour only (per unit) ----
+    if (calc.labor && calc.labor.on) {
+      const lb = calc.labor, L = (key, qty, unit, price) => { if (qty > 0 && price > 0) lines.push(line('labor', key, +qty.toFixed(2), unit, price, { kind: 'lab' })); };
+      L('labGypsum', info.gypsum ? info.gypsum.total : 0, 'm2', lb.gypsumM2);
+      L('labPaint', info.paint ? info.paint.area : 0, 'm2', lb.paintM2);
+      L('labTiles', info.tiles ? info.tiles.area : 0, 'm2', lb.tilesM2);
+      L('labCeramic', info.ceramic ? (info.ceramic.area || 0) : 0, 'm2', lb.ceramicM2);
+      let spots = 0, hid = 0, prof = 0, mag = 0, sockets = 0;
+      for (const r of indoor) { spots += Lt.allSpots(r).length; const st = Lt.strip(r); if (st) hid += st.length; const pf = Lt.profile && Lt.profile(r); if (pf) prof += pf.length; if (Cl() && r.lights && r.lights.magnetic && r.lights.magnetic.on) mag += Cl().magneticModules(r).total || 0; sockets += (r.sockets || []).length; }
+      L('labSpots', spots, 'pc', lb.spotPc); L('labHidden', hid / 100, 'm', lb.hiddenM); L('labProfile', prof / 100, 'm', lb.profileM); L('labMagnetic', mag / 100, 'm', lb.magneticM); L('labSockets', sockets, 'pc', lb.socketPc);
+      if (info.wiring) L('labWire', info.wiring.per.reduce((a, x) => a + x.w.conduit, 0) / 100, 'm', lb.wireM);
+    }
+    lines.forEach(l => { if (!l.kind) l.kind = 'mat'; });
+    const matTotal = lines.filter(l => l.kind === 'mat').reduce((s, l) => s + l.cost, 0), labTotal = lines.filter(l => l.kind === 'lab').reduce((s, l) => s + l.cost, 0);
     const total = lines.reduce((s, l) => s + l.cost, 0);
-    return { lines, info, total };
+    return { lines, info, total, matTotal, labTotal };
+  }
+
+  const Pro = () => (typeof module !== 'undefined' && module.exports) ? require('./pro.js') : root.Pro;
+  const Cl = () => (typeof module !== 'undefined' && module.exports) ? require('./ceiling.js') : root.Ceil;
+  const PRO_DEF = { L: 240, W: 120, dir: 0, stagger: true, waste: 5, system: 'omega', mainGap: 120, furGap: 40, hangGap: 120, bar: 300, screwsPerBoard: 25 };
+  // exact gypsum take-off: board plan + omega frame per room, C-channel for hangers and wall angle, track for curves
+  function detailedGypsum(project, calc, lines, indoor, mp) {
+    const g = calc.gypsum, P = Pro(), C = Cl(), byType = {}; let omegaLines = [], cchPieces = [], wallLens = [], track = 0, hangers = 0, boardsTot = 0, steps = 0;
+    for (const r of indoor) {
+      const s = sel(calc, 'gypsum', r); if (!s.on || !s.ceiling) continue;
+      const o = Object.assign({}, PRO_DEF, r.pro || {}, { bar: g.omega.bar || (r.pro && r.pro.bar) || 300 });
+      const b = P.boards(r, o), m = P.metal(r, Object.assign({}, o, { boards: b.total }));
+      const type = (r.pro && r.pro.boardType) || (['bath', 'kitchen'].includes(r.type) ? 'moisture' : g.boardType || 'regular');
+      byType[type] = (byType[type] || 0) + b.total * (g.layers || 1); boardsTot += b.total * (g.layers || 1);
+      omegaLines = omegaLines.concat(m.fur.map(l => l.len)).concat(m.mains.map(l => l.len));
+      hangers += m.hangPts.length; for (let i = 0; i < m.hangPts.length; i++) cchPieces.push(g.cch.cut || 40);
+      G.walls(r).forEach(w => wallLens.push(w.length));
+      try { const ds = C.design(r); for (const sl of ds.slabs) { const rings = sl.attached && !sl.beam ? sl.holes : [sl.outer]; for (const h of rings) { steps += G.perimeter(h); if (h.length > 8) track += G.perimeter(h); } } } catch (e) { /* */ }
+    }
+    if (!boardsTot) return;
+    for (const k of ['regular', 'moisture', 'fire']) if (byType[k]) lines.push(line('gypsum', 'gypsumBoards_' + k, byType[k], 'pc', mp((g.boardTypes[k] || {}).price || g.price), { note: G.fmtNum(g.boardL) + '×' + G.fmtNum(g.boardW) }));
+    const om = P.packBars(omegaLines, g.omega.bar || 300);
+    lines.push(line('gypsum', 'omegaBars', om.bars, 'bar', mp(g.omega.prices[g.omega.type] || 0), { note: String(g.omega.type).replace('t0', '0.') + ' mm · ' + (g.omega.bar || 300) + ' cm' }));
+    const cc = P.packBars(wallLens.concat(steps ? [steps] : []).concat(cchPieces), g.cch.bar || 300);
+    lines.push(line('gypsum', 'cchBars', cc.bars, 'bar', mp(g.cch.price), { note: (g.cch.bar || 300) + ' cm · ' + hangers + ' × ' + (g.cch.cut || 40) + ' cm' }));
+    if (track) lines.push(line('gypsum', 'trackBars', Math.ceil(track * 1.05 / (g.track.bar || 300)), 'bar', mp(g.track.price), { note: G.fmtNum(track / 100, 1) + ' m' }));
+    const st = g.screwTypes, gS = boardsTot * 25, mS = hangers * 2 + Math.ceil(omegaLines.reduce((a, x) => a + x, 0) / 60), aS = hangers + Math.ceil(wallLens.reduce((a, x) => a + x, 0) / 50);
+    lines.push(line('gypsum', 'screwsGypsum', ceil(gS / (st.gypsum.per || 1000)), 'box', mp(st.gypsum.price), { note: gS + ' pc' }));
+    lines.push(line('gypsum', 'screwsMetal', ceil(mS / (st.metal.per || 1000)), 'box', mp(st.metal.price), { note: mS + ' pc' }));
+    lines.push(line('gypsum', 'anchors', ceil(aS / (st.anchor.per || 100)), 'box', mp(st.anchor.price), { note: aS + ' pc' }));
   }
 
   // extra gypsum area of a ceiling design: the vertical faces of its drops (cm²)

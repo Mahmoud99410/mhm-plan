@@ -54,7 +54,8 @@ public class ArScanActivity extends AppCompatActivity implements GLSurfaceView.R
     private Session session;
     private boolean installRequested = false;
     private TextView status, info;
-    private boolean ar;
+    private boolean ar, measure;
+    private volatile float mW = Float.NaN, mH = Float.NaN, mD = Float.NaN;
 
     // shared with the GL thread
     private final List<float[]> pts = new ArrayList<>();
@@ -74,6 +75,7 @@ public class ArScanActivity extends AppCompatActivity implements GLSurfaceView.R
     protected void onCreate(Bundle b) {
         super.onCreate(b);
         ar = !"en".equals(getIntent().getStringExtra("lang"));
+        measure = "measure".equals(getIntent().getStringExtra("mode"));
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         FrameLayout root = new FrameLayout(this);
         surface = new GLSurfaceView(this);
@@ -99,8 +101,15 @@ public class ArScanActivity extends AppCompatActivity implements GLSurfaceView.R
         bar.setBackgroundColor(0x99000000); bar.setGravity(Gravity.CENTER);
         bar.addView(btn(tr("✕ إلغاء", "✕ Cancel"), 0xFF475569, v -> { setResult(Activity.RESULT_CANCELED); finish(); }));
         bar.addView(btn("↶", 0xFF475569, v -> { synchronized (pts) { if (!pts.isEmpty()) pts.remove(pts.size() - 1); if (pts.isEmpty()) floorY = Float.NaN; } refresh(); }));
-        bar.addView(btn(tr("📏 الارتفاع", "📏 Height"), 0xFF0369A1, v -> wantHeight = true));
-        bar.addView(btn(tr("➕ زاوية", "➕ Corner"), 0xFF0F766E, v -> wantAdd = true));
+        if (measure) {
+            bar.addView(btn(tr("➕ نقطة", "➕ Point"), 0xFF0F766E, v -> wantAdd = true));
+            bar.addView(btn(tr("= عرض", "= W"), 0xFF0369A1, v -> { mW = lastSeg(); refresh(); }));
+            bar.addView(btn(tr("= ارتفاع", "= H"), 0xFF0369A1, v -> { mH = lastSeg(); refresh(); }));
+            bar.addView(btn(tr("= عمق", "= D"), 0xFF0369A1, v -> { mD = lastSeg(); refresh(); }));
+        } else {
+            bar.addView(btn(tr("📏 الارتفاع", "📏 Height"), 0xFF0369A1, v -> wantHeight = true));
+            bar.addView(btn(tr("➕ زاوية", "➕ Corner"), 0xFF0F766E, v -> wantAdd = true));
+        }
         bar.addView(btn(tr("✓ إنهاء", "✓ Done"), 0xFF16A34A, v -> done()));
         root.addView(bar, new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM));
         setContentView(root);
@@ -115,6 +124,13 @@ public class ArScanActivity extends AppCompatActivity implements GLSurfaceView.R
     }
 
     private void refresh() {
+        if (measure) { runOnUiThread(() -> {
+            int n; float seg = lastSeg(); float[] a = aim; double live = 0;
+            synchronized (pts) { n = pts.size(); if (a != null && n > 0) live = dist3(pts.get(n - 1), a); }
+            status.setText(n == 0 ? tr("ضع العلامة + على طرف قطعة الأثاث واضغط «نقطة»، ثم على الطرف الآخر", "Put + on one edge of the furniture and press Point, then on the other edge")
+                : tr("آخر قياس: ", "Last: ") + cm(seg) + " cm" + (live > 0 ? tr("   الحالي: ", "   Now: ") + String.format(Locale.US, "%.0f cm", live * 100) : ""));
+            info.setText(tr("عرض ", "W ") + cm(mW) + "   " + tr("ارتفاع ", "H ") + cm(mH) + "   " + tr("عمق ", "D ") + cm(mD) + " cm");
+        }); return; }
         runOnUiThread(() -> {
             int n; double per = 0, last = 0;
             synchronized (pts) {
@@ -137,9 +153,17 @@ public class ArScanActivity extends AppCompatActivity implements GLSurfaceView.R
     }
 
     private static double dist(float[] a, float[] b) { return Math.hypot(a[0] - b[0], a[2] - b[2]); }
+    private static double dist3(float[] a, float[] b) { double dx = a[0] - b[0], dy = a[1] - b[1], dz = a[2] - b[2]; return Math.sqrt(dx * dx + dy * dy + dz * dz); }
+    private float lastSeg() { synchronized (pts) { int n = pts.size(); return n > 1 ? (float) dist3(pts.get(n - 2), pts.get(n - 1)) : Float.NaN; } }
+    private static String cm(float m) { return Float.isNaN(m) ? "—" : String.format(Locale.US, "%.0f", m * 100); }
 
     private void done() {
         try {
+            if (measure) {
+                JSONObject res = new JSONObject();
+                if (!Float.isNaN(mW)) res.put("w", mW); if (!Float.isNaN(mH)) res.put("h", mH); if (!Float.isNaN(mD)) res.put("d", mD);
+                Intent i = new Intent(); i.putExtra("json", res.toString()); setResult(Activity.RESULT_OK, i); finish(); return;
+            }
             JSONArray arr = new JSONArray();
             synchronized (pts) {
                 if (pts.size() < 3) { status.setText(tr("تحتاج 3 زوايا على الأقل", "At least 3 corners needed")); return; }
@@ -168,6 +192,7 @@ public class ArScanActivity extends AppCompatActivity implements GLSurfaceView.R
                 c.setPlaneFindingMode(Config.PlaneFindingMode.HORIZONTAL_AND_VERTICAL);
                 c.setFocusMode(Config.FocusMode.AUTO);
                 c.setUpdateMode(Config.UpdateMode.LATEST_CAMERA_IMAGE);
+                if (measure && session.isDepthModeSupported(Config.DepthMode.AUTOMATIC)) c.setDepthMode(Config.DepthMode.AUTOMATIC);
                 session.configure(c);
             } catch (Exception e) { fail(tr("هذا الجهاز لا يدعم ARCore: ", "ARCore not available: ") + e.getClass().getSimpleName()); return; }
         }
@@ -247,6 +272,13 @@ public class ArScanActivity extends AppCompatActivity implements GLSurfaceView.R
                 float dx = -z[0], dy = -z[1], dz = -z[2];
                 if (dy < -0.05f) { float tt = (floorY - o[1]) / dy; hit = new float[]{o[0] + dx * tt, floorY, o[2] + dz * tt}; }
             }
+            if (measure) { // any surface: planes, feature points
+                float[] m = null;
+                for (HitResult h : frame.hitTest(viewW / 2f, viewH / 2f)) { m = h.getHitPose().getTranslation(); break; }
+                aim = m;
+                if (wantAdd) { wantAdd = false; if (m != null) synchronized (pts) { pts.add(m); } else runOnUiThread(() -> status.setText(tr("لا يوجد سطح تحت العلامة — حرّك الجوال ببطء", "No surface under the cross — move slowly"))); refresh(); }
+                drawPoints(); if (++frames % 8 == 0) refresh(); return;
+            }
             aim = hit;
             if (wantAdd) {
                 wantAdd = false;
@@ -293,7 +325,7 @@ public class ArScanActivity extends AppCompatActivity implements GLSurfaceView.R
         v.position(0); GLES20.glVertexAttribPointer(aPos, 3, GLES20.GL_FLOAT, false, 0, v); GLES20.glEnableVertexAttribArray(aPos);
         GLES20.glLineWidth(8f);
         if (n > 1) { GLES20.glUniform4f(uC, 0.08f, 0.72f, 0.65f, 1f); GLES20.glDrawArrays(GLES20.GL_LINE_STRIP, 0, n); }
-        if (list.size() > 2) { // closing side, dimmer
+        if (list.size() > 2 && !measure) { // closing side, dimmer
             FloatBuffer c = buf(6); float[] f = list.get(0), l = list.get(list.size() - 1);
             c.put(l[0]).put(l[1] + 0.005f).put(l[2]).put(f[0]).put(f[1] + 0.005f).put(f[2]).position(0);
             GLES20.glVertexAttribPointer(aPos, 3, GLES20.GL_FLOAT, false, 0, c); GLES20.glUniform4f(uC, 0.99f, 0.83f, 0.30f, 0.8f); GLES20.glDrawArrays(GLES20.GL_LINES, 0, 2);

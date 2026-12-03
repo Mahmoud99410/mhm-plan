@@ -109,3 +109,25 @@ console.log('carpentry tests passed');
   r.lights.spots.on = true; r.lights.spots.count = 6; const e = Pro.electric(r); eq(e.circuits[0].items, 6, 'one spot circuit'); eq(e.watts, 42, '6 x 7W');
   console.log('site tools tests passed');
 }
+
+// ---- 3.2: detailed gypsum, labour, wiring, magnetic ----
+{
+  const L = require('../www/lights.js');
+  const rm = JSON.parse(JSON.stringify(room)); rm.lights = L.defaults(); rm.type = 'bath';
+  rm.lights.magnetic = Object.assign({}, rm.lights.magnetic, { on: true, layout: 'perimeter' });
+  rm.sockets = [{ kind: 'socket', wall: 0, right: 50, z: 30 }, { kind: 'socket2', wall: 2, right: 100, z: 30 }, { kind: 'heaterPoint', wall: 1, right: 200, z: 180 }];
+  const p2 = { rooms: [rm], calc: Q.defaults() };
+  p2.calc.gypsum.detailed = true; p2.calc.gypsum.boardTypes.moisture.price = 7; p2.calc.gypsum.cch.price = 2;
+  p2.calc.labor.on = true; p2.calc.labor.gypsumM2 = 3; p2.calc.labor.paintM2 = 1.5; p2.calc.labor.spotPc = 1;
+  p2.calc.electric.on = true; p2.calc.electric.wiring.on = true; p2.calc.electric.wiring.prices.m2_5 = 0.4;
+  p2.calc.lighting.on = true; p2.calc.lighting.magTrackPrice = 10;
+  const r2 = Q.compute(p2), k = x => r2.lines.find(l => l.key === x);
+  assert.ok(k('gypsumBoards_moisture') && k('gypsumBoards_moisture').qty > 0, 'bath → moisture boards');
+  assert.ok(k('omegaBars').qty > 0 && k('cchBars').qty > 0, 'omega + C-channel');
+  assert.ok(k('cchBars').qty >= Math.ceil(1400 / 300), 'C-channel covers the perimeter');
+  assert.ok(k('labGypsum') && k('labGypsum').kind === 'lab', 'labour line');
+  assert.ok(k('wireMm') && k('breakers'), 'wiring lines');
+  assert.ok(k('magTrackM') && k('magTrackM').qty > 0, 'magnetic track');
+  eq(r2.matTotal + r2.labTotal, r2.total, 'mat + lab = total');
+  console.log('3.2 quantities passed', r2.lines.length, 'lines, total', r2.total.toFixed(2));
+}

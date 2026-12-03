@@ -93,7 +93,7 @@
     P.updated = Date.now();
     const it = index.find(x => x.id === P.id); if (it) { it.name = P.name; it.updated = P.updated; it.status = P.status; it.client = P.client && P.client.name; } else index.unshift({ id: P.id, name: P.name, updated: P.updated });
     clearTimeout(saveTimer);
-    saveTimer = setTimeout(() => { LS.set('p.' + P.id, P); LS.set('index', index); }, 150);
+    saveTimer = setTimeout(() => { LS.set('p.' + P.id, P); LS.set('index', index); try { window.dispatchEvent(new CustomEvent('mhm:saved', { detail: P.id })); } catch (e) { /* */ } }, 150);
   }
 
   // ---------------- history ----------------
@@ -253,10 +253,10 @@
     $('#planTools').innerHTML = mode === 'draw' ? `
       <div class="drawbar">
         <div class="row nomg"><button class="tb" data-a="cancelDraw">✕ ${t('cancel')}</button><button class="tb" data-a="undoPt" ${drawPts.length ? '' : 'disabled'}>↶</button><button class="tb ${tapAdd ? 'on' : ''}" data-a="tapAdd">👆 ${t('tapAdd')}</button>
-          <span class="grow"></span>${drawKind === 'led' ? `<b class="ledtag">💡 ${t('ledLineDraw')}</b>` : drawKind === 'gyp' ? `<b class="ledtag">🔲 ${t('gypDraw')}</b>` : ''}<button class="tb pri" data-a="finishDraw" ${drawPts.length >= (drawKind === 'led' ? 2 : 3) ? '' : 'disabled'}>✓ ${t('finish')}</button></div>
+          <span class="grow"></span>${drawKind === 'mag' ? `<b class="ledtag">🧲 ${t('magDraw')}</b>` : drawKind === 'led' ? `<b class="ledtag">💡 ${t('ledLineDraw')}</b>` : drawKind === 'gyp' ? `<b class="ledtag">🔲 ${t('gypDraw')}</b>` : ''}<button class="tb pri" data-a="finishDraw" ${drawPts.length >= (drawKind === 'led' || drawKind === 'mag' ? 2 : 3) ? '' : 'disabled'}>✓ ${t('finish')}</button></div>
         <div class="row nomg"><label class="fld nomg seglen"><input class="len" id="segLen" inputmode="decimal" placeholder="${t('nextLen')}"><small class="hint"></small></label>
           <div class="dpad" dir="ltr">${DIRS.map(([s, a]) => a == null ? '<span class="dc">⌖</span>' : `<button class="tb" data-dir="${a}">${s}</button>`).join('')}</div></div>
-        ${(drawKind === 'gyp' || drawKind === 'led') && !drawPts.length ? (() => { const rr = room(sel) || P.rooms[0]; if (!rr) return ''; const W = G.walls(rr); return `<div class="row nomg startrow"><span class="small"><b>${t('startPoint')}</b> (${esc(rr.name)})</span>
+        ${(drawKind === 'gyp' || drawKind === 'led' || drawKind === 'mag') && !drawPts.length ? (() => { const rr = room(sel) || P.rooms[0]; if (!rr) return ''; const W = G.walls(rr); return `<div class="row nomg startrow"><span class="small"><b>${t('startPoint')}</b> (${esc(rr.name)})</span>
           <label class="fld nomg"><span class="small">${t('fromWallX')} ${W[W.length - 1].code}</span><input class="len" id="gsU" inputmode="decimal" value="60"></label>
           <label class="fld nomg"><span class="small">${t('fromWallX')} ${W[0].code}</span><input class="len" id="gsV" inputmode="decimal" value="60"></label>
           <button class="tb pri" data-a="gypStart">⌖ ${t('setStart')}</button></div>`; })() : ''}
@@ -540,6 +540,14 @@
 
   let drawKind = 'room';
   function finishDraw(closed) {
+    if (drawKind === 'mag') {
+      if (drawPts.length < 2) { toast(t('tooFew')); return; }
+      const pts = drawPts.slice(); mode = 'select'; drawPts = []; preview = null; drawKind = 'room';
+      const rr = P.rooms.find(x => G.pointInPoly(pts[0], x.corners)) || (sel && room(sel)) || P.rooms[0];
+      if (!rr) { renderPlanUI(); return; }
+      ensureRoom(rr); commit(() => { rr.magLines = rr.magLines || []; rr.magLines.push({ id: uid(), pts, closed: !!closed }); rr.lights.magnetic.on = true; rr.lights.magnetic.layout = 'drawn'; sel = rr.id; });
+      toast('✓ ' + t('magnetic')); return;
+    }
     if (drawKind === 'led') {
       if (drawPts.length < 2) { toast(t('tooFew')); return; }
       const pts = drawPts.slice(); mode = 'select'; drawPts = []; preview = null; drawKind = 'room';
@@ -745,7 +753,7 @@
   const STAIR_PRESET = { stairs: 'straight', stairsFloating: 'floating', stairsL: 'L', stairsU: 'U', stairsSpiral: 'spiral', entranceSteps: 'entrance' };
   const LIGHT_COLORS = [['warm', '#ffc982'], ['neutral', '#fff0d8'], ['cool', '#e4eeff'], ['#ff3b30', '#ff3b30'], ['#ff9500', '#ff9500'], ['#ffd60a', '#ffd60a'], ['#34c759', '#34c759'], ['#00c7be', '#00c7be'], ['#0a84ff', '#0a84ff'], ['#5e5ce6', '#5e5ce6'], ['#bf5af2', '#bf5af2'], ['#ff2d55', '#ff2d55']];
   const CEIL_DESIGNS = window.Ceil.DESIGNS;
-  const SOCKETS = ['socket', 'socket2', 'switch', 'switch2', 'tvPoint', 'netPoint', 'acPoint', 'usb'];
+  const SOCKETS = ['socket', 'socket2', 'switch', 'switch2', 'tvPoint', 'netPoint', 'acPoint', 'usb', 'heaterPoint', 'ovenPoint', 'washerPoint', 'power3'];
   function ensureRoom(r) {
     r.openings = r.openings || []; r.furniture = r.furniture || []; r.sockets = r.sockets || [];
     if (!r.lights) r.lights = window.Lights.defaults(); else r.lights = deepMerge(window.Lights.defaults(), r.lights);
@@ -783,8 +791,17 @@
   }
 
   const secState = {};
-  const secOpen = (k, def) => ((k in secState) ? secState[k] : def) ? 'open' : '';
+  // every section starts closed; once the user opens one it stays open while they work
+  const secOpen = (k) => (secState[k] ? 'open' : '');
   document.addEventListener('toggle', e => { const d = e.target; if (d.dataset && d.dataset.sec) secState[d.dataset.sec] = d.open; }, true);
+  // how many spots between each pair of corner spots (all walls the same, or per wall)
+  function betweenForm(r, sp) {
+    const W = G.walls(r), mode = sp.betweenMode || 'all';
+    return `<div class="betw"><label class="sw"><input type="checkbox" data-rp="lights.spots.betweenOn" data-type="bool" ${sp.betweenOn ? 'checked' : ''}><span><b>${t('betweenOn')}</b></span></label>
+      ${sp.betweenOn ? `<div class="seg" data-rseg="lights.spots.betweenMode">${['all', 'perWall'].map(m => `<button data-v="${m}" class="${mode === m ? 'on' : ''}">${t('bm_' + m)}</button>`).join('')}</div>
+      ${mode === 'all' ? `<div class="g2">${numField(t('betweenN'), sp.between || 0, 'data-rp="lights.spots.between" data-type="num"')}</div>` : `<div class="g3x">${W.map((w, i) => numField(w.code + ' · ' + G.fmtNum(w.length), (sp.perWall && sp.perWall[i] != null) ? sp.perWall[i] : (sp.between || 0), `data-pw="${i}"`)).join('')}</div>`}
+      <p class="muted small">${t('betweenHint')}</p>` : ''}</div>`;
+  }
   function roomExtras(r) {
     ensureRoom(r);
     const L = r.lights, sp = window.Lights.spots(r), st = window.Lights.strip(r), pfl = window.Lights.profile(r), W = G.walls(r);
@@ -792,12 +809,12 @@
     const chk = (path, cur, label) => `<label class="sw"><input type="checkbox" data-rp="${path}" data-type="bool" ${cur ? 'checked' : ''}><span>${label}</span></label>`;
     const num = (label, path, cur) => `<label class="fld"><span>${label}</span><input type="number" inputmode="decimal" step="any" data-rp="${path}" data-type="num" value="${esc(cur)}"></label>`;
     const len = (label, path, cur) => `<label class="fld"><span>${label}</span><input class="len" inputmode="decimal" data-rp="${path}" data-type="len" value="${esc(showVal(cur))}"><small class="hint"></small></label>`;
-    const colorRow = which => `<div class="pal">${LIGHT_COLORS.map(([v, c]) => `<button class="swatch ${L[which].color === v ? 'on' : ''}" data-lc="${which}|${v}" style="background:${c}" title="${v.startsWith('#') ? v : t(v + 'Light')}"></button>`).join('')}<input type="color" data-rp="lights.${which}.color" data-type="str" value="${esc(L[which].color && L[which].color[0] === '#' ? L[which].color : '#ffc982')}"></div>
+    const colorRow = (which, fld) => `<div class="pal">${LIGHT_COLORS.map(([v, c]) => `<button class="swatch ${L[which][fld || 'color'] === v ? 'on' : ''}" data-lc="${which}|${v}|${fld || 'color'}" style="background:${c}" title="${v.startsWith('#') ? v : t(v + 'Light')}"></button>`).join('')}<input type="color" data-rp="lights.${which}.${fld || 'color'}" data-type="str" value="${esc(L[which][fld || 'color'] && L[which][fld || 'color'][0] === '#' ? L[which][fld || 'color'] : '#ffc982')}"></div>
       <small class="muted">${L[which].color && L[which].color[0] === '#' ? L[which].color : t(L[which].color + 'Light')}</small>`;
     const patGrid = (attr, cur, filter) => `<div class="patgrid">${window.Tex.list().filter(filter || (() => true)).map(p => `<button class="pat ${p.id === cur ? 'on' : ''}" ${attr}="${p.id}"><img src="${window.Tex.preview(p.id)}"><small>${esc(I18n.lang === 'ar' ? p.ar : p.en)}</small></button>`).join('')}</div>`;
     let spInfo = '';
     if (sp.info && sp.info.mode === 'grid') spInfo = `${t('spotsResult')}: <b>${sp.info.count}</b> (${sp.info.rows} × ${sp.info.cols}) · ${t('gapBetween')}: <b>${G.fmtNum(sp.info.gapU, 1)}</b> × <b>${G.fmtNum(sp.info.gapV, 1)}</b> cm · ${t('fromWall')}: <b>${G.fmtNum(sp.info.edgeU, 1)}</b> / <b>${G.fmtNum(sp.info.edgeV, 1)}</b> cm`;
-    if (sp.info && sp.info.mode === 'corners') spInfo = `${t('spotsResult')}: <b>${sp.info.count}</b> · ${t('cornerSpots')}: <b>${sp.info.corners}</b> (${t('fromWall')} <b>${G.fmtNum(sp.info.margin)}</b> cm)${sp.info.skipped.length ? ' · ' + t('exceptCorners') + ' ' + sp.info.skipped.join(', ') : ''}`;
+    if (sp.info && sp.info.mode === 'corners') spInfo = `${t('spotsResult')}: <b>${sp.info.count}</b> · ${t('cornerSpots')}: <b>${sp.info.corners}</b> (${t('fromWall')} <b>${G.fmtNum(sp.info.margin)}</b> cm)${sp.info.skipped.length ? ' · ' + t('exceptCorners') + ' ' + sp.info.skipped.join(', ') : ''}${sp.info.gaps ? '<br>' + t('gapBetween') + ': ' + W.map((w, i) => w.code + ' <b>' + G.fmtNum(sp.info.gaps[i], 1) + '</b>').join(' · ') + ' cm' : ''}`;
     if (sp.info && sp.info.mode === 'frame') spInfo = `${t('spotsResult')}: <b>${sp.info.count}</b> · ${t('onGypBand')} · ${t('fromWall')}: <b>${G.fmtNum(sp.info.fromWall, 1)}</b> cm · ${t('gapBetween')} ≈ <b>${G.fmtNum(sp.info.gap, 1)}</b> cm`;
     if (sp.info && sp.info.mode === 'spread') spInfo = `${t('spotsResult')}: <b>${sp.info.count}</b> · ${t('spreadInfo')}`;
     if (sp.info && sp.info.mode === 'perimeter') spInfo = `${t('spotsResult')}: <b>${sp.info.count}</b> · ${t('fromWall')}: <b>${G.fmtNum(sp.info.offset)}</b> cm<br>` + sp.info.walls.map((w, i) => `${W[i].code}: ${t('gapBetween')} <b>${G.fmtNum(w.gap, 1)}</b> · ${t('fromCorner')} <b>${G.fmtNum(w.edge, 1)}</b>`).join(' • ');
@@ -856,7 +873,7 @@
       ${chk('lights.spots.on', L.spots.on, '<b>' + t('spots') + '</b>')}
       ${L.spots.on ? `<p class="muted small">${t('spotsWhere')}</p><div class="seg" data-rseg="lights.spots.where">${['auto', 'room', 'frame', 'recess'].map(m => `<button data-v="${m}" class="${(L.spots.where || 'auto') === m ? 'on' : ''}">${t('sw_' + m)}</button>`).join('')}</div>
       <div class="seg" data-rseg="lights.spots.mode">${['count', 'grid', 'perimeter'].map(m => `<button data-v="${m}" class="${L.spots.mode === m ? 'on' : ''}">${t('sm_' + m)}</button>`).join('')}</div>
-      <div class="g2">${L.spots.mode === 'count' ? num(t('spotsHowMany'), 'lights.spots.count', L.spots.count) + `<div>${chk('lights.spots.corners', L.spots.corners, t('spotsCorners'))}</div>` + (L.spots.corners ? len(t('cornerMarginL'), 'lights.spots.cornerMargin', L.spots.cornerMargin) + `<div class="span2"><p class="muted small">${t('cornersMust')}</p><div class="chips">${r.labels.map(lb => { const off = (L.spots.skipCorners || []).includes(lb); return `<button class="chip ${off ? '' : 'on'}" data-skipc="${esc(lb)}">${off ? '✕' : '✓'} ${esc(lb)}</button>`; }).join('')}</div></div>` : '')
+      <div class="g2">${L.spots.mode === 'count' ? num(t('spotsHowMany'), 'lights.spots.count', L.spots.count) + `<div>${chk('lights.spots.corners', L.spots.corners, t('spotsCorners'))}</div>` + (L.spots.corners ? len(t('cornerMarginL'), 'lights.spots.cornerMargin', L.spots.cornerMargin) + `<div class="span2"><p class="muted small">${t('cornersMust')}</p><div class="chips">${r.labels.map(lb => { const off = (L.spots.skipCorners || []).includes(lb); return `<button class="chip ${off ? '' : 'on'}" data-skipc="${esc(lb)}">${off ? '✕' : '✓'} ${esc(lb)}</button>`; }).join('')}</div>${betweenForm(r, L.spots)}</div>` : '')
         : L.spots.mode === 'grid' ? num(t('rowsN'), 'lights.spots.rows', L.spots.rows) + num(t('colsN'), 'lights.spots.cols', L.spots.cols) + len(t('marginOpt'), 'lights.spots.margin', L.spots.margin)
         : num(t('perWallN'), 'lights.spots.perWall', L.spots.perWall) + len(t('offsetWall'), 'lights.spots.offset', L.spots.offset)}
         <label class="fld"><span>${t('shapeL')}</span>${sel('lights.spots.shape', [['round', t('round')], ['square', t('square')]], L.spots.shape)}</label>
@@ -882,6 +899,19 @@
         <p class="muted small">${t('lightColor')}</p>${colorRow('profile')}` : ''}
       ${pfl ? `<p class="calcinfo">${t('engravedProfile')}: <b>${G.fmtNum(pfl.length / 100)} m</b>${pfl.lines[0] && pfl.lines[0].lines > 1 ? ' · LED <b>' + G.fmtNum(pfl.length * pfl.lines[0].lines / 100) + ' m</b>' : ''}${pfl.lines.some(x => x.src === 'drawn') ? ' · ' + t('inclDrawn') : ''}</p>` : ''}
       <div class="row"><button class="tb pri" data-a="ledDrawRoom">✎ ${t('ledLineDraw')}</button></div>
+    </details>
+    <details class="box" data-sec="mag" ${secOpen('mag')}><summary><b>🧲 ${t('magnetic')}</b> ${L.magnetic && L.magnetic.on ? '· ' + G.fmtNum((window.Ceil.magneticModules(r).total || 0) / 100) + ' m' : ''}</summary>
+      <p class="muted small">${t('magHint')}</p>
+      ${chk('lights.magnetic.on', L.magnetic.on, '<b>' + t('magOn') + '</b>')}
+      ${L.magnetic.on ? (() => { const mg = L.magnetic, M = window.Ceil.magneticModules(r), cnt = k => M.mods.filter(m => m.kind === k).length, wt = cnt('spot') * mg.spotW + cnt('linear') * mg.linearW + cnt('grille') * mg.grilleW;
+        return `<p class="muted small">${t('magLayout')}</p><div class="seg" data-rseg="lights.magnetic.layout">${['perimeter', 'lines', 'drawn'].map(m => `<button data-v="${m}" class="${mg.layout === m ? 'on' : ''}">${t('ml_' + m)}</button>`).join('')}</div>
+        <div class="g2">${mg.layout !== 'drawn' ? len(t('offsetWall'), 'lights.magnetic.offset', mg.offset) : ''}${mg.layout === 'lines' ? num(t('magLinesN'), 'lights.magnetic.lines', mg.lines) : ''}</div>
+        ${mg.layout === 'drawn' ? `<div class="row"><button class="tb pri" data-a="magDrawRoom">✎ ${t('magDraw')}</button>${(r.magLines || []).length ? `<button class="tb danger" data-a="magClear">🗑 ${(r.magLines || []).length}</button>` : ''}</div>` : ''}
+        <p class="muted small">${t('magMount')}</p><div class="seg" data-rseg="lights.magnetic.mount">${['recessed', 'surface', 'suspended'].map(m => `<button data-v="${m}" class="${mg.mount === m ? 'on' : ''}">${t('mm_' + m)}</button>`).join('')}</div>
+        <div class="row"><span>${t('trackColor')}</span>${['#111827', '#f8fafc', '#d4af37'].map(c => `<button class="csw ${mg.color === c ? 'on' : ''}" data-magc="${c}" style="background:${c}"></button>`).join('')}</div>
+        <p class="muted small">${t('magModules')} (${t('zeroAuto')})</p><div class="g3x">${num(t('mod_spot'), 'lights.magnetic.spots', mg.spots)}${num(t('mod_linear'), 'lights.magnetic.linear', mg.linear)}${num(t('mod_grille'), 'lights.magnetic.grille', mg.grille)}</div>
+        <p class="muted small">${t('lightColor')}</p>${colorRow('magnetic', 'lightColor')}
+        <p class="calcinfo">${t('magTrack')}: <b>${G.fmtNum(M.total / 100)} m</b> · ${t('mod_spot')} ${cnt('spot')} · ${t('mod_linear')} ${cnt('linear')} · ${t('mod_grille')} ${cnt('grille')} · <b>${G.fmtNum(wt, 0)} W</b> · ${t('mag48')}: ${Math.max(1, Math.ceil(wt / 160))} × 200W</p>`; })() : ''}
     </details>
     <details class="box" data-sec="elec" ${secOpen('elec', r.sockets.length > 0)}><summary><b>🔌 ${t('electric')}</b> ${r.sockets.length ? '· ' + r.sockets.length : ''}</summary>
       ${r.sockets.map(so => `<div class="op"><b class="code elc">${esc(so.code)}</b><span>${t('el_' + so.kind)}</span><span class="muted">${W[so.wall] ? W[so.wall].code : ''} · →${G.fmtNum(so.right)} · ↑${G.fmtNum(so.z)}</span><span class="grow"></span>
@@ -1088,19 +1118,20 @@
       <label class="fld"><span>${t('wall')}</span><select id="soW">${W.map((w, i) => `<option value="${i}" ${i === cur.wall ? 'selected' : ''}>${w.code} — ${fmtL(w.length)}</option>`).join('')}</select></label>
       <div class="g2">${lenField(t('fromRight'), cur.right, 'id="soR"')}${lenField(t('heightFloor'), cur.z, 'id="soZ"')}</div>
       <div class="row">${[30, 110, 120, 220].map(h => `<button class="chip" data-hz="${h}">↑${h}</button>`).join('')}</div>
+      <div class="g2">${numField(t('loadW') + ' (W)', cur.load != null ? cur.load : '', 'id="soL" placeholder="' + ((window.Pro && Pro.LOADS[cur.kind]) || 0) + '"')}<label class="chk inl"><input type="checkbox" id="soD" ${cur.dedicated ? 'checked' : ''}> ${t('dedicatedLine')}</label></div>
       <div class="row end">${editing ? '<button class="btn danger" id="soDel">🗑</button>' : ''}<button class="btn" data-close>${t('cancel')}</button><button class="btn pri" id="soOk">${t('save')}</button></div>`, (b, close) => {
-      $$('[data-sk]', b).forEach(x => x.onclick = () => { cur.kind = x.dataset.sk; $$('[data-sk]', b).forEach(y => y.classList.toggle('on', y === x)); if (!editing && x.dataset.sk.startsWith('switch')) $('#soZ', b).value = 120; });
+      $$('[data-sk]', b).forEach(x => x.onclick = () => { cur.kind = x.dataset.sk; $$('[data-sk]', b).forEach(y => y.classList.toggle('on', y === x)); if (!editing && x.dataset.sk.startsWith('switch')) $('#soZ', b).value = 120; const L = $('#soL', b); if (L && window.Pro) L.placeholder = Pro.LOADS[x.dataset.sk] || 0; });
       $$('[data-hz]', b).forEach(x => x.onclick = () => { $('#soZ', b).value = x.dataset.hz; });
       const del = $('#soDel', b); if (del) del.onclick = () => { close(); commit(() => { r.sockets = r.sockets.filter(x => x.id !== so.id); renumberSockets(r); }); };
       $('#soOk', b).onclick = () => {
         const wi = +$('#soW', b).value, R = parse($('#soR', b).value), Z = parse($('#soZ', b).value);
         if (!(R >= 0 && R <= W[wi].length && Z >= 0 && Z <= r.height)) { toast(t('invalid')); return; }
-        close(); commit(() => { Object.assign(cur, { wall: wi, right: R, z: Z }); const i = r.sockets.findIndex(x => x.id === cur.id); if (i >= 0) r.sockets[i] = cur; else r.sockets.push(cur); renumberSockets(r); });
+        const Lv = $('#soL', b).value.trim(); close(); commit(() => { Object.assign(cur, { wall: wi, right: R, z: Z, load: Lv === '' ? null : +Lv, dedicated: $('#soD', b).checked }); const i = r.sockets.findIndex(x => x.id === cur.id); if (i >= 0) r.sockets[i] = cur; else r.sockets.push(cur); renumberSockets(r); });
       };
     });
   }
-  const EL_ICON = { socket: '⏚', socket2: '⏚⏚', switch: '⏻', switch2: '⏻⏻', tvPoint: '📺', netPoint: '🌐', acPoint: '❄', usb: '⇌' };
-  function renumberSockets(r) { const k = {}; for (const so of r.sockets) { const p = so.kind.startsWith('switch') ? 'SW' : so.kind === 'tvPoint' ? 'TV' : so.kind === 'netPoint' ? 'NET' : so.kind === 'acPoint' ? 'AC' : so.kind === 'usb' ? 'USB' : 'P'; k[p] = (k[p] || 0) + 1; so.code = p + k[p]; } }
+  const EL_ICON = { socket: '⏚', socket2: '⏚⏚', switch: '⏻', switch2: '⏻⏻', tvPoint: '📺', netPoint: '🌐', acPoint: '❄', usb: '⇌', heaterPoint: '♨', ovenPoint: '🍳', washerPoint: '🧺', power3: '⚡' };
+  function renumberSockets(r) { const k = {}; for (const so of r.sockets) { const p = so.kind.startsWith('switch') ? 'SW' : so.kind === 'tvPoint' ? 'TV' : so.kind === 'netPoint' ? 'NET' : so.kind === 'acPoint' ? 'AC' : so.kind === 'heaterPoint' ? 'WH' : so.kind === 'ovenPoint' ? 'OV' : so.kind === 'washerPoint' ? 'WM' : so.kind === 'power3' ? 'PW' : so.kind === 'usb' ? 'USB' : 'P'; k[p] = (k[p] || 0) + 1; so.code = p + k[p]; } }
 
   // ---- furniture ----
   // furniture that occupies floor space (rugs, curtains, wall-mounted and items standing on others may overlap)
@@ -1911,7 +1942,7 @@
     const walk = v3Mode === 'walk';
     $('#v3Bar').innerHTML = `<div class="seg v3seg"><button data-v3m="orbit" class="${!walk ? 'on' : ''}">🧊 ${t('outsideView')}</button><button data-v3m="walk" class="${walk ? 'on' : ''}">🚶 ${t('insideView')}</button></div>
       <select id="v3Room"><option value="">${t('house')}</option>${P.rooms.map(r => `<option value="${r.id}" ${r.id === v.roomId ? 'selected' : ''}>${esc(r.name)}</option>`).join('')}</select>
-      ${['windows', 'doors', 'columns', 'ceiling', 'labels', 'furniture', 'lights'].filter(k => !(walk && (k === 'ceiling' || k === 'labels' || k === 'columns'))).map(k => `<button class="chip ${v[k] ? 'on' : ''}" data-v3="${k}">${t('show' + k[0].toUpperCase() + k.slice(1))}</button>`).join('')}
+      ${['windows', 'doors', 'columns', 'ceiling', 'labels', 'dims', 'furniture', 'lights'].filter(k => !(walk && (k === 'ceiling' || k === 'labels' || k === 'columns')) && !(!walk && k === 'dims')).map(k => `<button class="chip ${v[k] ? 'on' : ''}" data-v3="${k}">${t('show' + k[0].toUpperCase() + k.slice(1))}</button>`).join('')}
       <button class="chip ${v.night ? 'on' : ''}" data-v3="night">${v.night ? '🌙' : '☀️'} ${t(v.night ? 'nightMode' : 'dayMode')}</button><button class="chip" data-a="v3snap">📷</button><button class="chip" data-a="tour">🎬 ${t('videoTour')}</button>`;
     $('#v3Hint').textContent = walk ? t('walkHint') : t('tap3d');
     $('#v3Joy').hidden = !walk;
@@ -2004,11 +2035,18 @@
       ${qChk(t('deduct'), 'gypsum.deduct')}
       <div class="g2">${qPrice('gypsum.installPrice', 'u_m2').replace(t('price'), t('installPrice'))}<div>${qChk(t('includeMaterials'), 'gypsum.materials')}</div></div>
       <p class="muted small">${t('installHint')}</p>
-      ${qSub('gypsum.profiles', t('profiles'), qNum(t('spacing'), 'gypsum.profiles.spacing') + qNum(t('ceilRate'), 'gypsum.profiles.ceilRate') + qLen(t('barL'), 'gypsum.profiles.barL') + qPrice('gypsum.profiles.price', 'u_bar'))}
+      <div class="sub ${c.gypsum.detailed ? '' : 'off'}">${qChk('<b>📐 ' + t('gypDetailed') + '</b>', 'gypsum.detailed')}${c.gypsum.detailed ? `<p class="muted small">${t('gypDetailedHint')}</p>
+        <h4>${t('boardTypesT')}</h4><div class="g3x">${['regular', 'moisture', 'fire'].map(k => numField(t('bt_' + k) + ' (' + S.currency + '/' + t('u_pc') + ')', c.gypsum.boardTypes[k].price, `data-q="gypsum.boardTypes.${k}.price"`, { cls: 'price' })).join('')}</div>
+        <label class="fld"><span>${t('defBoardType')}</span><select data-q="gypsum.boardType">${['regular', 'moisture', 'fire'].map(k => `<option value="${k}" ${c.gypsum.boardType === k ? 'selected' : ''}>${t('bt_' + k)}</option>`).join('')}</select></label>
+        <h4>${t('mtOmega')}</h4><div class="g2"><label class="fld"><span>${t('thickness')}</span><select data-q="gypsum.omega.type">${['t04', 't05', 't06'].map(k => `<option value="${k}" ${c.gypsum.omega.type === k ? 'selected' : ''}>${k.replace('t0', '0.')} mm</option>`).join('')}</select></label>${qLen(t('barL'), 'gypsum.omega.bar')}${['t04', 't05', 't06'].map(k => numField(t('price') + ' ' + k.replace('t0', '0.') + ' mm (' + S.currency + '/' + t('u_bar') + ')', c.gypsum.omega.prices[k], `data-q="gypsum.omega.prices.${k}"`, { cls: 'price' })).join('')}</div>
+        <h4>${t('cchT')}</h4><p class="muted small">${t('cchHint')}</p><div class="g2">${qLen(t('cchBar'), 'gypsum.cch.bar')}${qLen(t('cchCut'), 'gypsum.cch.cut')}${qPrice('gypsum.cch.price', 'u_bar')}</div>
+        <h4>${t('trackT')}</h4><p class="muted small">${t('trackHint')}</p><div class="g2">${qLen(t('barL'), 'gypsum.track.bar')}${qPrice('gypsum.track.price', 'u_bar')}</div>
+        <h4>${t('screwTypesT')}</h4><div class="g2">${['gypsum', 'metal', 'anchor'].map(k => qNum(t('st_' + k) + ' — ' + t('boxPcs'), 'gypsum.screwTypes.' + k + '.per') + qPrice('gypsum.screwTypes.' + k + '.price', 'u_box')).join('')}</div>` : ''}</div>
+      ${c.gypsum.detailed ? '' : qSub('gypsum.profiles', t('profiles'), qNum(t('spacing'), 'gypsum.profiles.spacing') + qNum(t('ceilRate'), 'gypsum.profiles.ceilRate') + qLen(t('barL'), 'gypsum.profiles.barL') + qPrice('gypsum.profiles.price', 'u_bar'))}
       ${qSub('gypsum.screws', t('screws'), qNum(t('perM2pcs'), 'gypsum.screws.rate') + qNum(t('boxPcs'), 'gypsum.screws.box') + qPrice('gypsum.screws.price', 'u_box'))}
       ${qSub('gypsum.tape', t('tape'), qNum(t('mPerM2'), 'gypsum.tape.rate') + qNum(t('rollM'), 'gypsum.tape.roll') + qPrice('gypsum.tape.price', 'u_roll'))}
       ${qSub('gypsum.compound', t('compound'), qNum(t('kgPerM2'), 'gypsum.compound.rate') + qNum(t('bag'), 'gypsum.compound.bag') + qPrice('gypsum.compound.price', 'u_bag'))}
-      ${qSub('gypsum.hangers', t('hangers'), qNum(t('perM2pcs'), 'gypsum.hangers.rate') + qPrice('gypsum.hangers.price', 'u_pc'))}
+      ${c.gypsum.detailed ? '' : qSub('gypsum.hangers', t('hangers'), qNum(t('perM2pcs'), 'gypsum.hangers.rate') + qPrice('gypsum.hangers.price', 'u_pc'))}
       <div class="row"><button class="tb" data-a="openLib" data-lib="boards">📚 ${t('fromLibrary')}</button></div>
       ${roomSel('gypsum', ['ceiling', 'walls'])}`)}
     ${section('paint', t('paint'), `
@@ -2030,24 +2068,28 @@
       ${qChk(t('deduct'), 'ceramic.deduct')}
       <div class="row"><button class="tb" data-a="openLib" data-lib="ceramics">📚 ${t('fromLibrary')}</button></div>
       ${roomSel('ceramic', ['walls'])}`)}
-    ${section('lighting', t('lighting'), `<p class="muted small">${t('lightingQtyHint')}</p><div class="g2">${qPrice('lighting.spotPrice', 'u_pc')}${numField(t('stripPrice') + ' (' + S.currency + ' / ' + t('u_m') + ')', c.lighting.stripPrice, 'data-q="lighting.stripPrice"', { cls: 'price' })}${numField(t('profilePrice') + ' (' + S.currency + ' / ' + t('u_m') + ')', c.lighting.profilePrice, 'data-q="lighting.profilePrice"', { cls: 'price' })}${numField(t('engravedPrice') + ' (' + S.currency + ' / ' + t('u_m') + ')', c.lighting.engravedPrice || 0, 'data-q="lighting.engravedPrice"', { cls: 'price' })}${numField(t('engravedLedPrice') + ' (' + S.currency + ' / ' + t('u_m') + ')', c.lighting.engravedLedPrice || 0, 'data-q="lighting.engravedLedPrice"', { cls: 'price' })}</div>`)}
+    ${section('lighting', t('lighting'), `<p class="muted small">${t('lightingQtyHint')}</p><div class="g2">${qPrice('lighting.spotPrice', 'u_pc')}${numField(t('stripPrice') + ' (' + S.currency + ' / ' + t('u_m') + ')', c.lighting.stripPrice, 'data-q="lighting.stripPrice"', { cls: 'price' })}${numField(t('profilePrice') + ' (' + S.currency + ' / ' + t('u_m') + ')', c.lighting.profilePrice, 'data-q="lighting.profilePrice"', { cls: 'price' })}${numField(t('engravedPrice') + ' (' + S.currency + ' / ' + t('u_m') + ')', c.lighting.engravedPrice || 0, 'data-q="lighting.engravedPrice"', { cls: 'price' })}${numField(t('engravedLedPrice') + ' (' + S.currency + ' / ' + t('u_m') + ')', c.lighting.engravedLedPrice || 0, 'data-q="lighting.engravedLedPrice"', { cls: 'price' })}</div><h4>🧲 ${t('magnetic')}</h4><div class="g2">${qPrice('lighting.magTrackPrice', 'u_m')}${numField(t('mod_spot') + ' (' + S.currency + ')', c.lighting.magSpotPrice, 'data-q="lighting.magSpotPrice"', { cls: 'price' })}${numField(t('mod_linear') + ' (' + S.currency + ')', c.lighting.magLinearPrice, 'data-q="lighting.magLinearPrice"', { cls: 'price' })}${numField(t('mod_grille') + ' (' + S.currency + ')', c.lighting.magGrillePrice, 'data-q="lighting.magGrillePrice"', { cls: 'price' })}${numField(t('mag48') + ' (' + S.currency + ')', c.lighting.magDriverPrice, 'data-q="lighting.magDriverPrice"', { cls: 'price' })}</div>`)}
     ${section('cladding', t('cladding'), `<p class="muted small">${t('claddingQtyHint')}</p><div class="g2">${qPrice('cladding.installPrice', 'u_m2').replace(t('price'), t('installPrice'))}</div>`)}
-    ${section('electric', t('electric'), `<p class="muted small">${t('electricQtyHint')}</p><div class="g2">${SOCKETS.map(k => numField(t('el_' + k) + ' (' + S.currency + ')', (c.electric.prices || {})[k] || 0, `data-q="electric.prices.${k}"`, { cls: 'price' })).join('')}</div>`)}
+    ${section('electric', t('electric'), `<p class="muted small">${t('electricQtyHint')}</p><div class="g2">${SOCKETS.map(k => numField(t('el_' + k) + ' (' + S.currency + ')', (c.electric.prices || {})[k] || 0, `data-q="electric.prices.${k}"`, { cls: 'price' })).join('')}</div>
+      <div class="sub ${c.electric.wiring.on ? '' : 'off'}">${qChk('<b>🔌 ' + t('wiringT') + '</b>', 'electric.wiring.on')}${c.electric.wiring.on ? `<p class="muted small">${t('wiringHint')}</p><div class="g2">${qNum(t('diversity'), 'electric.wiring.diversity')}${['m1_5', 'm2_5', 'm4', 'm6', 'm10', 'm16'].map(k => numField(k.slice(1).replace('_', '.') + ' mm² (' + S.currency + '/' + t('u_m') + ')', c.electric.wiring.prices[k], `data-q="electric.wiring.prices.${k}"`, { cls: 'price' })).join('')}${qPrice('electric.wiring.conduitPrice', 'u_m')}${qPrice('electric.wiring.breakerPrice', 'u_pc')}</div>` : ''}</div>`)}
+    ${section('labor', '👷 ' + t('laborT'), `<p class="muted small">${t('laborHint')}</p>${qChk('<b>' + t('mergeLabor') + '</b>', 'labor.merge')}
+      <div class="g2">${[['gypsumM2', 'u_m2'], ['paintM2', 'u_m2'], ['tilesM2', 'u_m2'], ['ceramicM2', 'u_m2'], ['spotPc', 'u_pc'], ['hiddenM', 'u_m'], ['profileM', 'u_m'], ['magneticM', 'u_m'], ['socketPc', 'u_pc'], ['wireM', 'u_m']].map(([k, u]) => numField(t('lb_' + k) + ' (' + S.currency + '/' + t(u) + ')', c.labor[k], `data-q="labor.${k}"`, { cls: 'price' })).join('')}</div>`)}
     ${section('plaster', t('plaster'), `<div class="g2">${qNum(t('thick'), 'plaster.thick')}${qPrice('plaster.price', 'u_m2')}</div>${qChk(t('deduct'), 'plaster.deduct')}${roomSel('plaster', ['ceiling', 'walls'])}`)}
     ${section('blocks', t('blocks'), `<div class="g2">${qLen(t('blockL'), 'blocks.blockL')}${qLen(t('blockH'), 'blocks.blockH')}${qNum(t('joint'), 'blocks.joint')}${qNum(t('waste'), 'blocks.waste')}${qPrice('blocks.price', 'u_pc')}</div>${qChk(t('deduct'), 'blocks.deduct')}${roomSel('blocks', ['walls'])}`)}
     `;
     renderQtyResults();
   }
   function resultsTable(res, withCost) {
-    const sections = ['tiles', 'gypsum', 'cladding', 'paint', 'ceramic', 'lighting', 'electric', 'plaster', 'blocks'];
+    const sections = ['tiles', 'gypsum', 'cladding', 'paint', 'ceramic', 'lighting', 'electric', 'plaster', 'blocks', 'labor'];
+    const view = P.calc.view || 'all'; if (view !== 'all') res = Object.assign({}, res, { lines: res.lines.filter(l => l.kind === view), total: view === 'mat' ? res.matTotal : res.labTotal });
     return `<table class="res"><thead><tr><th>${t('item')}</th><th>${t('qty')}</th><th>${t('unit')}</th>${withCost ? `<th>${t('cost')}</th>` : ''}</tr></thead><tbody>
       ${sections.map(s => { const ls = res.lines.filter(l => l.section === s); if (!ls.length) return ''; return `<tr class="sec"><td colspan="${withCost ? 4 : 3}">${t(s)}</td></tr>` +
         ls.map(l => `<tr><td>${t(l.key)}${l.note ? ` <small class="muted">(${esc(l.note)})</small>` : ''}</td><td class="num">${G.fmtNum(l.qty, 2)}</td><td>${l.unit === 'money' ? S.currency : t('u_' + l.unit)}</td>${withCost ? `<td class="num">${l.cost ? money(l.cost) : ''}</td>` : ''}</tr>`).join(''); }).join('')}
-      </tbody>${withCost && res.total ? `<tfoot><tr><td colspan="3">${t('total')}</td><td class="num">${money(res.total)}</td></tr></tfoot>` : ''}</table>`;
+      </tbody>${withCost && res.total ? `<tfoot>${view === 'all' && res.labTotal && !P.calc.labor.merge ? `<tr><td colspan="3">${t('matTotal')}</td><td class="num">${money(res.matTotal)}</td></tr><tr><td colspan="3">${t('labTotal')}</td><td class="num">${money(res.labTotal)}</td></tr>` : ''}<tr><td colspan="3">${view === 'all' && P.calc.labor.merge ? t('totalMerged') : t('total')}</td><td class="num">${money(res.total)}</td></tr></tfoot>` : ''}</table>`;
   }
   function renderQtyResults() {
     const res = Q.compute(P); saveProject();
-    $('#qRes').innerHTML = `<div class="box res-box"><h3>${t('results')}</h3>${res.lines.length ? resultsTable(res, true) : `<p class="muted">${P.rooms.length ? '—' : t('noRooms')}</p>`}</div>`;
+    $('#qRes').innerHTML = `<div class="box res-box"><h3>${t('results')}</h3><div class="seg">${['all', 'mat', 'lab'].map(k => `<button data-qview="${k}" class="${(P.calc.view || 'all') === k ? 'on' : ''}">${t('qv_' + k)}</button>`).join('')}</div>${res.lines.length ? resultsTable(res, true) : `<p class="muted">${P.rooms.length ? '—' : t('noRooms')}</p>`}</div>`;
   }
 
   // ---------------- REPORT tab ----------------
@@ -2110,14 +2152,15 @@
     return new Promise(res => c.toBlob(res, 'image/png'));
   }
   // ---- full backup: every project + library + settings in one file ----
-  function makeBackup() {
-    const set = Object.assign({}, S); delete set.apiKey;
-    const projects = index.map(x => LS.get('p.' + x.id, null)).filter(Boolean);
+  function makeBackup(ids) {
+    const set = Object.assign({}, S); delete set.apiKey; delete set.sync;
+    let projects = index.map(x => LS.get('p.' + x.id, null)).filter(Boolean);
     if (P && !projects.some(x => x.id === P.id)) projects.unshift(P); else { const i = projects.findIndex(x => x.id === P.id); if (i >= 0) projects[i] = P; }
+    if (ids) projects = projects.filter(x => ids.includes(x.id));
     return { app: 'MHM Plan', kind: 'backup', version: 1, created: new Date().toISOString(), settings: set, projects };
   }
-  const backupBlob = () => new Blob([JSON.stringify(makeBackup())], { type: 'application/json' });
-  const backupName = () => 'MHM-Plan-backup-' + stamp() + '.json';
+  const backupBlob = ids => new Blob([JSON.stringify(makeBackup(ids))], { type: 'application/json' });
+  const backupName = ids => 'MHM-Plan-' + (ids && ids.length === 1 ? (index.find(x => x.id === ids[0]) || {}).name || 'project' : ids ? ids.length + '-projects' : 'backup') + '-' + stamp() + '.json';
   async function autoBackup(force) {
     if (!(isNative && Filesystem)) return false;
     try { await Filesystem.writeFile({ path: 'MHM Plan/Backups/MHM-Plan-auto-backup.json', directory: 'DOCUMENTS', data: await blobToB64(backupBlob()), recursive: true }); S.lastAutoBackup = Date.now(); LS.set('settings', S); if (force) toast('✓ ' + t('backupSaved') + ': Documents/MHM Plan/Backups'); return true; }
@@ -2136,14 +2179,27 @@
   function backupSheet() {
     const last = S.lastAutoBackup ? new Date(S.lastAutoBackup).toLocaleString(I18n.lang === 'ar' ? 'ar-JO' : 'en-GB') : '—';
     sheet('🛟 ' + t('backupT'), `<p class="muted small">${t('backupIntro')}</p>
-      <div class="box"><h4>💾 ${t('backupMake')}</h4><p class="muted small">${index.length} ${t('projects')} · ${t('library')}</p>
-        <div class="row"><button class="btn pri" id="bkSave">📱 ${t('backupToPhone')}</button><button class="btn pri" id="bkShare">☁ ${t('backupShare')}</button></div>
+      <div class="box"><h4>💾 ${t('backupMake')}</h4>
+        <div class="seg"><button data-bks="all" class="on">📦 ${t('bkAll')} (${index.length})</button><button data-bks="pick">☑ ${t('bkPick')}</button></div>
+        <div id="bkPickL" class="bkpick" hidden>${index.map(x => `<label class="sw"><input type="checkbox" data-bkp="${x.id}" ${P && x.id === P.id ? 'checked' : ''}><span>${esc(x.name)} <small class="muted">${x.updated ? new Date(x.updated).toLocaleDateString() : ''}</small></span></label>`).join('')}</div>
+        <div class="dest-grid">
+          <button class="dest" id="bkSave"><span>📱</span><b>${t('bkDocs')}</b><small>Documents/MHM Plan/Backups</small></button>
+          ${isNative ? `<button class="dest" id="bkDl"><span>⬇</span><b>${t('bkDownload')}</b><small>Download/MHM Plan</small></button>` : ''}
+          <button class="dest" id="bkShare"><span>☁</span><b>${t('bkCloud')}</b><small>Google Drive · pCloud · OneDrive · ${t('bkSd')}</small></button>
+          ${window.mhmDesktop ? `<button class="dest" id="bkFolder"><span>🗂</span><b>${t('bkFolder')}</b><small>${t('bkFolderHint')}</small></button>` : ''}
+        </div>
         <p class="muted small">${t('backupShareHint')}</p></div>
       ${isNative ? `<div class="box"><label class="sw"><input type="checkbox" id="bkAuto" ${S.autoBackup !== false ? 'checked' : ''}><span><b>${t('autoBackup')}</b></span></label><p class="muted small">${t('autoBackupHint')} · ${t('lastBackup')}: ${last}</p></div>` : ''}
       <div class="box"><h4>♻ ${t('backupRestore')}</h4><label class="btn">📂 ${t('chooseBackup')}<input type="file" accept=".json,application/json" id="bkFile" hidden></label>
         <div id="bkRes"></div></div>`, (b, close) => {
-      $('#bkSave', b).onclick = async () => { const name = backupName(); if (isNative && Filesystem) { try { await Filesystem.writeFile({ path: 'MHM Plan/Backups/' + name, directory: 'DOCUMENTS', data: await blobToB64(backupBlob()), recursive: true }); toast('✓ ' + t('backupSaved') + ': Documents/MHM Plan/Backups/' + name, 4000); } catch (e) { toast(t('backupFail') + ': ' + (e.message || e)); } } else saveFile(backupBlob(), name); };
-      $('#bkShare', b).onclick = () => shareFile(backupBlob(), backupName(), 'application/json').catch(err => toast(String(err.message || err)));
+      let scope = 'all';
+      const ids = () => { if (scope === 'all') return null; const l = $$('[data-bkp]', b).filter(x => x.checked).map(x => x.dataset.bkp); if (!l.length) { toast(t('bkPickNone')); throw new Error('none'); } return l; };
+      $$('[data-bks]', b).forEach(x => x.onclick = () => { scope = x.dataset.bks; $$('[data-bks]', b).forEach(y => y.classList.toggle('on', y === x)); $('#bkPickL', b).hidden = scope !== 'pick'; });
+      const writeTo = async (dir, folder) => { let I; try { I = ids(); } catch (e) { return; } const name = backupName(I); try { await Filesystem.writeFile({ path: folder + '/' + name, directory: dir, data: await blobToB64(backupBlob(I)), recursive: true }); toast('✓ ' + t('backupSaved') + ': ' + folder + '/' + name, 4500); } catch (e) { toast(t('backupFail') + ' → ' + t('bkCloud')); shareFile(backupBlob(I), name, 'application/json').catch(() => {}); } };
+      $('#bkSave', b).onclick = async () => { if (isNative && Filesystem) return writeTo('DOCUMENTS', 'MHM Plan/Backups'); let I; try { I = ids(); } catch (e) { return; } saveFile(backupBlob(I), backupName(I)); };
+      const dl = $('#bkDl', b); if (dl) dl.onclick = () => writeTo('EXTERNAL_STORAGE', 'Download/MHM Plan');
+      $('#bkShare', b).onclick = () => { let I; try { I = ids(); } catch (e) { return; } shareFile(backupBlob(I), backupName(I), 'application/json').catch(err => toast(String(err.message || err))); };
+      const fo = $('#bkFolder', b); if (fo) fo.onclick = async () => { let I; try { I = ids(); } catch (e) { return; } const dir = await window.mhmDesktop.chooseFolder(); if (!dir) return; const r = await window.mhmDesktop.writeFile(dir, backupName(I), JSON.stringify(makeBackup(I))); toast(r && r.ok ? '✓ ' + t('backupSaved') + ': ' + r.path : t('backupFail'), 4500); };
       const au = $('#bkAuto', b); if (au) au.onchange = () => { S.autoBackup = au.checked; LS.set('settings', S); if (au.checked) autoBackup(true); };
       $('#bkFile', b).onchange = async e => {
         const f = e.target.files[0]; if (!f) return; let data;
@@ -2185,12 +2241,12 @@
       <div class="g2">${lenField(t('winW'), S.winW, 'id="sWW"')}${lenField(t('winH'), S.winH, 'id="sWH"')}${lenField(t('winSill'), S.winSill, 'id="sWS"')}${lenField(t('doorW'), S.doorW, 'id="sDW"')}${lenField(t('doorH'), S.doorH, 'id="sDH"')}</div>
       <h4>${t('aiSection')}</h4>
       <label class="fld"><span>${t('apiKey')}</span><input id="sKey" type="password" autocomplete="off" value="${esc(S.apiKey || '')}" placeholder="sk-ant-…"></label>
-      <div class="row"><button class="btn" id="sLib">📚 ${t('library')}</button><button class="btn pri" id="sBak">🛟 ${t('backupT')}</button><button class="btn" data-a="bizSheet">🏢 ${t('bizT')}</button><button class="btn" data-a="aiSheet">🤖 ${t('aiT')}</button></div>
+      <div class="row"><button class="btn" id="sLib">📚 ${t('library')}</button><button class="btn pri" id="sBak">🛟 ${t('backupT')}</button><button class="btn pri" data-a="syncSheet">☁ ${t('syncT')}</button><button class="btn" data-a="bizSheet">🏢 ${t('bizT')}</button><button class="btn" data-a="aiSheet">🤖 ${t('aiT')}</button><button class="btn" data-a="aiPackHouse">🧠 ${t('aiPackT')}</button></div>
       <h4>${t('roomTypes')}</h4>
       <div class="chips" id="sTypes">${typesHtml()}</div>
       <div class="row"><input id="sTypeIn" class="grow" placeholder="${t('typeName')}"><button class="btn" id="sTypeAdd">＋ ${t('addType')}</button></div>
       <div class="row end"><button class="btn" data-close>${t('cancel')}</button><button class="btn pri" id="sOk">${t('save')}</button></div>
-      <p class="muted center">MHM Plan v3.1.0</p>`, (b, close) => {
+      <p class="muted center">MHM Plan v3.2.0</p>`, (b, close) => {
       let col = S.colColor; const types = clone(S.types || []);
       const setCol = c => { col = c; $('#sColC', b).value = c; $$('.swatch', b).forEach(x => x.classList.toggle('on', x.dataset.c === c)); };
       $$('.swatch', b).forEach(x => x.onclick = () => setCol(x.dataset.c));
@@ -2216,7 +2272,7 @@
     const list = () => index.slice().sort((a, b) => b.updated - a.updated).map(p => `<div class="proj ${p.id === P.id ? 'cur' : ''}"><button class="pname" data-p="open" data-id="${p.id}"><b>${esc(p.name)}</b><small>${p.status ? `<span class="stag st-${p.status}">${t('st_' + p.status)}</span> ` : ''}${p.client ? esc(p.client) + ' · ' : ''}${new Date(p.updated).toLocaleString()}</small></button>
       <button class="tb" data-p="rename" data-id="${p.id}">✎</button><button class="tb" data-p="dup" data-id="${p.id}">⧉</button><button class="tb danger" data-p="del" data-id="${p.id}">🗑</button></div>`).join('');
     sheet(t('projects'), `<div class="row"><button class="btn pri" data-p="new">＋ ${t('newProject')}</button><button class="btn" data-p="export">⬇ ${t('exportJson')}</button>
-      <label class="btn">⬆ ${t('importJson')}<input type="file" accept=".json,.mhmplan,application/json" id="impF" hidden></label><button class="btn pri" id="bakB">🛟 ${t('backupT')}</button></div><div id="plist">${list()}</div>`, (b, close) => {
+      <label class="btn">⬆ ${t('importJson')}<input type="file" accept=".json,.mhmplan,application/json" id="impF" hidden></label><button class="btn pri" id="bakB">🛟 ${t('backupT')}</button><button class="btn" data-a="syncSheet">☁ ${t('syncT')}</button></div><div id="plist">${list()}</div>`, (b, close) => {
       b.addEventListener('click', e => {
         const el = e.target.closest('[data-p]'); if (!el) return; const id = el.dataset.id, a = el.dataset.p;
         if (a === 'new') { ask(t('newProject'), t('project'), t('untitled'), name => { const np = newProject(name); LS.set('p.' + np.id, np); index.unshift({ id: np.id, name: np.name, updated: np.updated }); LS.set('index', index); loadProject(np.id); close(); go('plan'); }); }
@@ -2256,6 +2312,8 @@
         case 'gypStart': { const rr = room(sel) || P.rooms[0]; const u = parse($('#gsU').value), v = parse($('#gsV').value); if (!(u >= 0 && v >= 0)) { toast(t('invalid')); break; } const f = window.Lights.frame(rr), p = f.toW(f.u0 + u, f.v0 + v); if (!G.pointInPoly(p, rr.corners)) { toast(t('invalid')); break; } drawPts = [{ x: G.r2(p.x), y: G.r2(p.y) }]; renderPlanUI(); drawPlan(); break; }
         case 'gypDrawRoom': { const id = roomView; sel = id; startGypDraw(); break; }
         case 'gypPhotoRoom': { const rr = room(roomView); gypsumFromPhoto(g => { ensureRoom(rr); const c0 = G.centroid(rr.corners), W0 = 160; tabloSheet(rr, null, { id: uid(), shape: 'custom', lib: g.id, pts: clone(g.pts), hp: clone(g.hp || []), w: W0, d: G.r2(W0 / (g.ar || 1.5)), x: G.r2(c0.x), y: G.r2(c0.y), rot: 0, drop: 25, thick: 10, color: '', led: { on: true, color: 'warm' }, spots: { n: 0 } }); }); break; }
+        case 'magClear': { const r = room(roomView); if (r && confirm(t('delete') + '?')) commit(() => { r.magLines = []; }); break; }
+        case 'magDrawRoom': { const id = roomView; $$('.sheet-wrap').forEach(w => w.remove()); go('plan'); sel = id; mode = 'draw'; drawKind = 'mag'; drawPts = []; preview = null; ceilView = true; renderPlanUI(); drawPlan(); toast(t('ledDrawHint')); break; }
         case 'ledDrawRoom': { const id = roomView; $$('.sheet-wrap').forEach(w => w.remove()); go('plan'); sel = id; mode = 'draw'; drawKind = 'led'; drawPts = []; preview = null; ceilView = true; renderPlanUI(); drawPlan(); toast(t('ledDrawHint')); break; }
         case 'ledDraw': mode = 'draw'; drawKind = 'led'; drawPts = []; preview = null; ceilView = true; renderPlanUI(); toast(t('ledDrawHint')); break;
         case 'cancelDraw': drawKind = 'room'; mode = 'select'; drawPts = []; preview = null; renderPlanUI(); break;
@@ -2326,7 +2384,7 @@
         case 'carpToRoom': carpToRoom(designs().find(x => x.id === carpView)); break;
         case 'sharePdf': if (lastPdf) shareFile(lastPdf.blob, lastPdf.name, lastPdf.mime || 'application/pdf').catch(err => toast(String(err.message || err))); break;
         case 'savePdf': if (lastPdf) saveFile(lastPdf.blob, lastPdf.name); break;
-        default: if (window.ProUI) window.ProUI.action(act, a, e);
+        default: if (!(window.ProUI && window.ProUI.action(act, a, e)) && window.V32) window.V32.action(act, a, e);
       }
       return;
     }
@@ -2343,7 +2401,8 @@
       const cp = e.target.closest('[data-clpat]'); if (cp) { commit(() => { rv.cladding.pattern = cp.dataset.clpat; rv.cladding.libId = ''; }); return; }
       const cb = e.target.closest('[data-cllib]'); if (cb) { commit(() => { rv.cladding.libId = cb.dataset.cllib; const it = S.library.cladding.find(x => x.id === cb.dataset.cllib); if (it && it.price) rv.cladding.price = it.price; }); return; }
       const cd = e.target.closest('[data-cdes]'); if (cd) { commit(() => { rv.ceiling.design = cd.dataset.cdes; if (cd.dataset.cdes !== 'none' && rv.lights.strip.on) rv.lights.strip.offset = rv.ceiling.width; }); return; }
-      const lc = e.target.closest('[data-lc]'); if (lc) { const [w, v] = lc.dataset.lc.split('|'); commit(() => { rv.lights[w].color = v; }); return; }
+      const lc = e.target.closest('[data-lc]'); if (lc) { const [w, v, fld] = lc.dataset.lc.split('|'); commit(() => { rv.lights[w][fld || 'color'] = v; }); return; }
+      const mgc = e.target.closest('[data-magc]'); if (mgc) { commit(() => { rv.lights.magnetic.color = mgc.dataset.magc; }); return; }
       const skc = e.target.closest('[data-skipc]'); if (skc) { commit(() => { const a2 = rv.lights.spots.skipCorners = rv.lights.spots.skipCorners || []; const k = skc.dataset.skipc, i = a2.indexOf(k); if (i >= 0) a2.splice(i, 1); else a2.push(k); }); return; }
       const ptp = e.target.closest('[data-ptype]'); if (ptp) { commit(() => { rv.lights.profile.type = ptp.dataset.ptype; rv.lights.profile.on = true; }); return; }
       const pf = e.target.closest('[data-prof]'); if (pf) { commit(() => { rv.lights.strip.profile = pf.dataset.prof; }); if (pf.dataset.prof === 'custom' && !(rv.lights.strip.custom || []).length) drawProfileSheet(rv); return; }
@@ -2356,6 +2415,7 @@
     const rsa = e.target.closest('[data-rs]'); if (rsa) { P.rooms.forEach(r => { Q.sel(P.calc, rsa.dataset.rs, r).on = rsa.dataset.v === '1'; }); renderQty(); return; }
     const seg = e.target.closest('[data-qseg] button'); if (seg) { setPath(P.calc, seg.parentElement.dataset.qseg, seg.dataset.v); renderQty(); return; }
     const pc = e.target.closest('[data-pdfc]'); if (pc) { const k = pc.dataset.pdfc; P.pdf[k] = k === 'furnImg' ? P.pdf[k] === false : !P.pdf[k]; saveProject(); renderReport(); return; }
+    const qv = e.target.closest('[data-qview]'); if (qv) { P.calc.view = qv.dataset.qview; saveProject(); renderQtyResults(); return; }
     const fm = e.target.closest('[data-fmt]'); if (fm) { S.outFmt = fm.dataset.fmt; LS.set('settings', S); $$('[data-fmt]').forEach(x => x.classList.toggle('on', x.dataset.fmt === S.outFmt)); return; }
     const pff = e.target.closest('[data-pdff]'); if (pff) { P.pdf.hideFurn = P.pdf.hideFurn || {}; const id = pff.dataset.pdff; if (P.pdf.hideFurn[id]) delete P.pdf.hideFurn[id]; else P.pdf.hideFurn[id] = true; saveProject(); renderReport(); return; }
     const pr = e.target.closest('[data-pdfr]'); if (pr) { P.pdf.rooms[pr.dataset.pdfr] = P.pdf.rooms[pr.dataset.pdfr] === false; saveProject(); renderReport(); return; }
@@ -2381,6 +2441,7 @@
       else { const [i, k] = el.dataset.sk.split('|'); d.sections[+i][k] = ['doors', 'shelves', 'drawers'].includes(k) ? Math.max(0, Math.min(k === 'doors' ? 4 : 20, Math.round(v))) : v; }
       saveDesigns(); if (el.dataset.dk === 'name' || el.dataset.dk === 'notes') return; renderCarp(); return;
     }
+    if (el.dataset.pw != null && roomView) { const r = room(roomView), k = +el.dataset.pw, v = Math.max(0, Math.round(+el.value || 0)); commit(() => { r.lights.spots.perWall = r.lights.spots.perWall || {}; r.lights.spots.perWall[k] = v; }); return; }
     if (el.dataset.rp && roomView) {
       const rr = room(roomView), ty = el.dataset.type; let v = el.value;
       if (ty === 'bool') v = el.checked; else if (ty === 'num') { v = parseFloat(v); if (!isFinite(v) || v < 0) { toast(t('invalid')); renderRooms(); return; } }
@@ -2417,7 +2478,7 @@
   // internals for the pro module (quotes, site tools, variants, photos…)
   window.AppCtx = { get tab() { return tab; }, get P() { return P; }, get S() { return S; }, get roomView() { return roomView; }, get sel() { return sel; }, get index() { return index; }, get ceilView() { return ceilView; },
     t, $, $$, esc, uid, clone, sheet, toast, commit, room, ensureRoom, renderAll, saveProject, LS, lenField, numField, parse, showVal, fmtL, go, typeLabel, saveOrShare, shareFile, saveFile, pickPhoto, thumb, avgColor, stamp, migrate, loadProject, orderedOpenings, codesFor, Q, D, G, isNative,
-    undo: () => undo(), redo: () => redo(), canUndo: () => undoStack.length > 0, canRedo: () => redoStack.length > 0, newRoomFromCorners: corners => roomForm(null, { corners }) };
+    undo: () => undo(), redo: () => redo(), canUndo: () => undoStack.length > 0, canRedo: () => redoStack.length > 0, newRoomFromCorners: corners => roomForm(null, { corners }), wallPlace, freeSpot, hitsOther, quadsOverlap, solidFurn, FURN_PRESETS, FURN_OPT_DEF, STAIR_PRESET, resultsTable: (res, c) => resultsTable(res, c), money: v => money(v), makeBackup, restoreBackup, manualSave, furnSheet: (r, f) => furnSheet(r, f), get selFurn() { return selFurn; } };
   window.App = { customVeneers: () => (S.library.veneers || []), orderedOpenings, codesFor, typeLabel, clampFurnId: (fid, x, y) => { for (const r of P.rooms) { const f = (r.furniture || []).find(q => q.id === fid); if (f) return clampFurn(r, f, x, y); } return { x, y }; }, _dbg: () => ({ drawHits, hits, view, drawPts }) };
   function boot() {
     try { const AppP = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.App; if (AppP && AppP.addListener) AppP.addListener('backButton', onBack); } catch (e) { /* no back button */ }

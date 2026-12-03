@@ -7,6 +7,7 @@
     return {
       spots: { on: false, where: 'auto', skipCorners: [], mode: 'count', count: 6, corners: false, cornerMargin: 40, rows: 2, cols: 3, perWall: 3, offset: 60, margin: 0, shape: 'round', size: 9, color: 'warm', codes: true, price: 0 },
       strip: { on: false, offset: 15, color: 'warm', profile: 'cove', price: 0, profilePrice: 0 },
+      magnetic: { on: false, layout: 'perimeter', offset: 40, lines: 2, mount: 'recessed', color: '#111827', spots: 0, linear: 0, grille: 0, spotW: 10, linearW: 20, grilleW: 12, lightColor: 'warm' },
       profile: { on: false, type: 'trimless16', where: 'gyp', inset: 8, offset: 30, width: 3, color: 'cool' },
     };
   }
@@ -102,6 +103,11 @@
     const skip = new Set(s.skipCorners || []);
     const cpts = []; inner.forEach((p, i) => { if (!skip.has(labels[i]) && G.pointInPoly(p, room.corners)) cpts.push({ x: G.r2(p.x), y: G.r2(p.y), corner: labels[i] || String(i + 1) }); });
     let rest = Math.max(0, want - cpts.length), more = [];
+    if (s.betweenOn) { // a fixed number of spots between every two corner spots, evenly spaced from corner spot to corner spot
+      inner.forEach((p, i) => { const q = inner[(i + 1) % inner.length], k = Math.max(0, Math.round(s.perWall && s.perWall[i] != null && s.betweenMode === 'perWall' ? s.perWall[i] : (s.between || 0)));
+        for (let j = 1; j <= k; j++) { const f = j / (k + 1); more.push({ x: G.r2(p.x + (q.x - p.x) * f), y: G.r2(p.y + (q.y - p.y) * f), wallI: i }); } });
+      rest = 0;
+    }
     if (rest && where === 'frame') {
       const segs = inner.map((p, i) => [p, inner[(i + 1) % inner.length]]), P = segs.reduce((a, [p, q]) => a + G.dist(p, q), 0) || 1;
       let k = segs.map(([p, q]) => Math.floor(rest * G.dist(p, q) / P)), left = rest - k.reduce((a, b) => a + b, 0);
@@ -122,7 +128,7 @@
       }
     }
     const pts = cpts.concat(more); pts.forEach((p, i) => { p.code = 'S' + (i + 1); });
-    return { pts, info: { mode: 'corners', count: pts.length, margin: m, corners: cpts.length, skipped: [...skip], where } };
+    return { pts, info: { mode: 'corners', count: pts.length, margin: m, corners: cpts.length, skipped: [...skip], where, between: !!s.betweenOn, gaps: s.betweenOn ? inner.map((p, i) => { const q = inner[(i + 1) % inner.length], k = Math.max(0, Math.round(s.betweenMode === 'perWall' && s.perWall && s.perWall[i] != null ? s.perWall[i] : (s.between || 0))); return G.dist(p, q) / (k + 1); }) : null } };
   }
   // problems a technician would hit on site
   function check(room) {

@@ -230,6 +230,15 @@
       doc.table([{ label: t('circuit'), w: 2 }, { label: t('load'), w: 1.3, num: 1 }, { label: t('details'), w: 4.5, num: 1 }], e.circuits.map(c => [t(c.key) + (c.n ? ' ' + c.n : ''), G.fmtNum(c.watts, 0) + ' W', c.chain ? c.items + ' · ' + t('cableLen') + ' ≈ ' + G.fmtNum(c.cable / 100 * 1.15, 1) + ' m · ' + c.codes : G.fmtNum(c.meters, 1) + ' m · ' + t('driversN') + ' ' + c.drivers + '×' + po.driverW + 'W']), { size: 17 });
       doc.stats([[t('totalLoad'), G.fmtNum(e.watts, 0) + ' W'], [t('current'), G.fmtNum(e.amps, 2) + ' A'], [t('driversN'), String(e.drivers)]]);
     }
+    if (o.tWire && Pro.wiring) {
+      const wr = Pro.wiring(r, po);
+      doc.newPage(); doc.heading('🔌 ' + t('tt_wire') + ' — ' + r.name, 2);
+      doc.image(cv((c, w, h) => Pro.drawWiring(c, w, h, r, wr, 1.5)), 1100, 820);
+      doc.table([{ label: t('circuit'), w: 3 }, { label: t('load'), w: 1.2, num: 1 }, { label: t('wireSize'), w: 1.2, num: 1 }, { label: t('breakerA'), w: 1, num: 1 }, { label: t('cableLen'), w: 1.2, num: 1 }],
+        wr.circuits.map(c => [t(c.key) + (c.n ? ' ' + c.n : '') + (c.kind ? ' — ' + t('el_' + c.kind) : '') + ' · ' + c.items.join(', '), G.fmtNum(c.load, 0) + ' W', c.mm2 + ' mm²', c.breaker + ' A', G.fmtNum(c.route / 100, 1) + ' m']));
+      doc.stats([[t('totalLoad'), G.fmtNum(wr.load, 0) + ' W']].concat(Object.keys(wr.wireByMm).sort((a, b) => a - b).map(mm => [t('wireW') + ' ' + mm + ' mm²', G.fmtNum(wr.wireByMm[mm] / 100, 0) + ' m'])).concat([[t('conduitM'), G.fmtNum(wr.conduit / 100, 0) + ' m']]));
+      doc.text(t('wireCoresHint'), { size: 16, color: '#475569' });
+    }
   }
   async function variantPages(doc, r, t, o3) {
     if (!(r.variants || []).length || !root.View3D || !root.View3D.renderViews) return;
@@ -566,5 +575,5 @@ ${pages}</body></html>`;
     doc.finish(t);
     return output(doc, ctx.format, title + ' — ' + t('forCarpenter'), rtl);
   }
-  root.Report = { build, buildCarpenter, buildQuote, buildStatement };
+  root.Report = { build, buildCarpenter, buildQuote, buildStatement, Doc, planCanvas, output, loadImg };
 })(window);
