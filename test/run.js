@@ -131,3 +131,15 @@ console.log('carpentry tests passed');
   eq(r2.matTotal + r2.labTotal, r2.total, 'mat + lab = total');
   console.log('3.2 quantities passed', r2.lines.length, 'lines, total', r2.total.toFixed(2));
 }
+
+// ---- fewest joints ----
+{
+  const Pro = require('../www/pro.js');
+  const rm = { corners: G.rectCorners(530, 370), height: 300, ceiling: { design: 'none' }, ceilItems: [], openings: [] };
+  const a = Pro.boards(rm, { L: 240, W: 120, stagger: true }), b = Pro.boards(rm, { L: 240, W: 120, stagger: true, fewJoints: true });
+  assert.ok(b.total >= a.total, 'whole boards never use fewer sheets');
+  assert.ok(b.sheets.length === b.pieces.filter(p => !p.full).length, 'one fresh board per cut piece');
+  const best = Pro.optimizeBoards(rm, { L: 240, W: 120, fewJoints: true })[0];
+  assert.ok(best.seam <= a.seamLen + 0.5, 'suggestion has the shortest joints');
+  console.log('fewest joints passed', a.total, '→', b.total, 'boards, joints', (a.seamLen / 100).toFixed(1), '→', (best.seam / 100).toFixed(1), 'm');
+}

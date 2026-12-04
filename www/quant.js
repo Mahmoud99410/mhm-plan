@@ -164,7 +164,11 @@
       }
       const total = (ceilA + wallA) / M2;
       info.gypsum = { ceiling: ceilA / M2, walls: wallA / M2, total, per };
-      const boards = ceil((ceilA + wallA) * g.layers * (1 + g.waste / 100) / (g.boardL * g.boardW));
+      // rooms set to "fewest joints" take their real board count from the layout (whole boards, no pieced off-cuts)
+      let fjA = 0, fjB = 0;
+      if (Pro()) for (const r of indoor) { const s = sel(calc, 'gypsum', r); if (!s.on || !s.ceiling || !(r.pro && r.pro.fewJoints)) continue;
+        const b = Pro().boards(r, Object.assign({}, PRO_DEF, r.pro, { L: (r.pro && r.pro.L) || g.boardL, W: (r.pro && r.pro.W) || g.boardW, waste: 0 })); fjA += G.area(r.corners); fjB += b.total; }
+      const boards = ceil((ceilA - fjA + wallA) * g.layers * (1 + g.waste / 100) / (g.boardL * g.boardW)) + fjB * g.layers;
       const mp = v => (g.materials === false ? 0 : v);
       const gStart = lines.length;
       const sheetA = total * g.layers;
@@ -348,7 +352,7 @@
       const type = (r.pro && r.pro.boardType) || (['bath', 'kitchen'].includes(r.type) ? 'moisture' : g.boardType || 'regular');
       byType[type] = (byType[type] || 0) + b.total * (g.layers || 1); boardsTot += b.total * (g.layers || 1);
       omegaLines = omegaLines.concat(m.fur.map(l => l.len)).concat(m.mains.map(l => l.len));
-      hangers += m.hangPts.length; for (let i = 0; i < m.hangPts.length; i++) cchPieces.push(g.cch.cut || 40);
+      hangers += m.hangPts.length; const cutL = r.ceiling && r.ceiling.hung && r.ceiling.hung.on ? r.ceiling.hung.gap + 10 : (g.cch.cut || 40); for (let i = 0; i < m.hangPts.length; i++) cchPieces.push(cutL);
       G.walls(r).forEach(w => wallLens.push(w.length));
       try { const ds = C.design(r); for (const sl of ds.slabs) { const rings = sl.attached && !sl.beam ? sl.holes : [sl.outer]; for (const h of rings) { steps += G.perimeter(h); if (h.length > 8) track += G.perimeter(h); } } } catch (e) { /* */ }
     }
@@ -357,7 +361,7 @@
     const om = P.packBars(omegaLines, g.omega.bar || 300);
     lines.push(line('gypsum', 'omegaBars', om.bars, 'bar', mp(g.omega.prices[g.omega.type] || 0), { note: String(g.omega.type).replace('t0', '0.') + ' mm · ' + (g.omega.bar || 300) + ' cm' }));
     const cc = P.packBars(wallLens.concat(steps ? [steps] : []).concat(cchPieces), g.cch.bar || 300);
-    lines.push(line('gypsum', 'cchBars', cc.bars, 'bar', mp(g.cch.price), { note: (g.cch.bar || 300) + ' cm · ' + hangers + ' × ' + (g.cch.cut || 40) + ' cm' }));
+    lines.push(line('gypsum', 'cchBars', cc.bars, 'bar', mp(g.cch.price), { note: (g.cch.bar || 300) + ' cm · ⟂ ' + hangers }));
     if (track) lines.push(line('gypsum', 'trackBars', Math.ceil(track * 1.05 / (g.track.bar || 300)), 'bar', mp(g.track.price), { note: G.fmtNum(track / 100, 1) + ' m' }));
     const st = g.screwTypes, gS = boardsTot * 25, mS = hangers * 2 + Math.ceil(omegaLines.reduce((a, x) => a + x, 0) / 60), aS = hangers + Math.ceil(wallLens.reduce((a, x) => a + x, 0) / 50);
     lines.push(line('gypsum', 'screwsGypsum', ceil(gS / (st.gypsum.per || 1000)), 'box', mp(st.gypsum.price), { note: gS + ' pc' }));

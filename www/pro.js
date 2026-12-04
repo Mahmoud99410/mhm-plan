@@ -35,11 +35,12 @@
     o = Object.assign({ L: 240, W: 120, dir: 0, stagger: true, waste: 5 }, o || {});
     const A = axes(room), inside = (u, v) => G.pointInPoly(A.toW(u, v), room.corners);
     const along = o.dir ? 'v' : 'u', span = o.dir ? A.H : A.W, cross = o.dir ? A.W : A.H, s0 = o.dir ? A.v0 : A.u0, c0 = o.dir ? A.u0 : A.v0;
-    const pieces = []; const rows = Math.ceil(cross / o.W - 1e-6);
+    const sB = ((+o.shiftB || 0) % o.W + o.W) % o.W, sA = +o.shiftA || 0; // start shifts: first row / first board narrower, so no thin strip at the far wall
+    const pieces = []; const rows = Math.ceil((cross + sB) / o.W - 1e-6);
     for (let j = 0; j < rows; j++) {
-      const off = o.stagger && j % 2 ? o.L / 2 : 0, cols = Math.ceil((span + off) / o.L - 1e-6);
+      const off = (((o.stagger && j % 2 ? o.L / 2 : 0) + sA) % o.L + o.L) % o.L, cols = Math.ceil((span + off) / o.L - 1e-6);
       for (let i = 0; i < cols; i++) {
-        let a0 = o.fromEnd ? s0 + span + off - (i + 1) * o.L : s0 - off + i * o.L, a1 = a0 + o.L; const b0 = c0 + j * o.W, b1 = b0 + o.W;
+        let a0 = o.fromEnd ? s0 + span + off - (i + 1) * o.L : s0 - off + i * o.L, a1 = a0 + o.L; const b0 = Math.max(c0, c0 - sB + j * o.W), b1 = c0 - sB + (j + 1) * o.W;
         a0 = Math.max(a0, s0); a1 = Math.min(a1, s0 + span); const bb0 = b0, bb1 = Math.min(b1, c0 + cross);
         if (a1 - a0 < 0.5 || bb1 - bb0 < 0.5) continue;
         // sample the cell to see how much of it is inside the room
@@ -59,7 +60,8 @@
     }
     pieces.forEach((p, i) => { p.no = i + 1; });
     // cut pieces packed onto sheets (shelf packing), so off-cuts get reused
-    const cuts = pieces.filter(p => !p.full).map(p => ({ no: p.no, w: Math.min(o.L, Math.max(p.len, p.wid)), h: Math.min(o.W, Math.min(p.len, p.wid)) })).sort((a, b) => b.h - a.h || b.w - a.w);
+    // fewest joints: every cut piece comes from its own whole board (no pieced fillers from off-cuts) — more waste, cleaner ceiling
+    const cuts = o.fewJoints ? [] : pieces.filter(p => !p.full).map(p => ({ no: p.no, w: Math.min(o.L, Math.max(p.len, p.wid)), h: Math.min(o.W, Math.min(p.len, p.wid)) })).sort((a, b) => b.h - a.h || b.w - a.w);
     const sheets = [];
     for (const c of cuts) {
       let placed = false;
@@ -70,7 +72,11 @@
       }
       if (!placed) sheets.push({ y: c.h + 0.4, shelves: [{ y: 0, h: c.h, x: c.w + 0.4, items: [Object.assign({ x: 0, y: 0 }, c)] }] });
     }
+    if (o.fewJoints) pieces.filter(p => !p.full).forEach(p => sheets.push({ y: o.W, shelves: [{ y: 0, h: Math.min(p.len, p.wid), x: o.L, items: [{ no: p.no, x: 0, y: 0, w: Math.max(p.len, p.wid), h: Math.min(p.len, p.wid) }] }] }));
     const full = pieces.filter(p => p.full).length;
+    // joints = edges between boards inside the room (half of the pieces' outline minus the room outline)
+    const seamLen = Math.max(0, (pieces.reduce((t, p) => t + 2 * (p.len + p.wid), 0) - G.perimeter(room.corners)) / 2);
+    const tiny = pieces.filter(p => !p.full && Math.min(p.len, p.wid) < 30).length;
     // vertical faces of the gypsum steps and floating parts: strips cut along the sheet length
     const strips = []; let under = 0;
     try {
@@ -84,7 +90,7 @@
     const underSheets = under / (o.L * o.W) * 1.12;
     const net = G.area(room.corners) + strips.reduce((t, s) => t + s.len * s.h, 0) + under;
     const total = Math.ceil((full + sheets.length + stripSheets + underSheets) * (1 + o.waste / 100));
-    return { o, A, pieces, full, cutSheets: sheets.length, sheets, strips, stripSheets: Math.ceil(stripSheets), underSheets: Math.ceil(underSheets), total, net, wastePct: total ? Math.max(0, 100 - net / (total * o.L * o.W) * 100) : 0 };
+    return { o, A, pieces, full, seamLen, joints: Math.max(0, pieces.length - 1), tiny, cutSheets: sheets.length, sheets, strips, stripSheets: Math.ceil(stripSheets), underSheets: Math.ceil(underSheets), total, net, wastePct: total ? Math.max(0, 100 - net / (total * o.L * o.W) * 100) : 0 };
   }
 
   // ---------- metal frame: omegas carry the boards; hangers hold the omegas (or the main channels in a two-level frame) ----------
@@ -134,13 +140,18 @@
 
   // ---------- waste optimiser: try board lengths, directions, joint pattern and start wall ----------
   function optimizeBoards(room, o0) {
-    const base = Object.assign({ W: 120, waste: 0 }, o0 || {}), Ls = [240, 250, 260, 270, 280, 300];
+    const base = Object.assign({ W: 120, waste: 0 }, o0 || {}), Ls = base.fewJoints ? [+base.L || 240] : [240, 250, 260, 270, 280, 300];
     if (base.customL > 0 && !Ls.includes(+base.customL)) Ls.push(+base.customL);
     const res = [];
-    for (const L of Ls) for (const dir of [0, 1]) for (const stagger of [true, false]) for (const fromEnd of [false, true]) {
-      const b = boards(room, Object.assign({}, base, { L, dir, stagger, fromEnd, waste: 0 }));
-      const tiny = b.pieces.filter(p => !p.full && Math.min(p.len, p.wid) < 15).length; // slivers are hard to fix
-      res.push({ L, dir, stagger, fromEnd, sheets: b.total, waste: b.wastePct, cuts: b.pieces.filter(p => !p.full).length, tiny, score: b.total * 100 + tiny * 15 + b.wastePct });
+    for (const L of Ls) for (const dir of [0, 1]) for (const stagger of base.fewJoints ? [base.stagger !== false] : [true, false]) for (const fromEnd of [false, true]) for (const shift of base.fewJoints ? [0, 1, 2, 3] : [0]) {
+      // shift 1: balance the edge rows; 2: balance the edge boards; 3: both
+      const A0 = axes(room), cross = dir ? A0.W : A0.H, span = dir ? A0.H : A0.W, W0 = base.W || 120;
+      const remB = cross % W0, remA = span % L, shiftB = shift & 1 && remB > 0.5 && remB < 60 ? (W0 - remB) / 2 : 0, shiftA = shift & 2 && remA > 0.5 && remA < 60 ? (L - remA) / 2 : 0;
+      if (shift && !shiftA && !shiftB) continue;
+      const b = boards(room, Object.assign({}, base, { L, dir, stagger, fromEnd, shiftA, shiftB, waste: 0 }));
+      const tiny = b.pieces.filter(p => !p.full && Math.min(p.len, p.wid) < (base.fewJoints ? 30 : 15)).length; // slivers are hard to fix
+      const score = base.fewJoints ? b.seamLen * 10 + b.tiny * 400 + b.total : b.total * 100 + tiny * 15 + b.wastePct;
+      res.push({ L, dir, stagger, fromEnd, shiftA, shiftB, sheets: b.total, waste: b.wastePct, cuts: b.pieces.filter(p => !p.full).length, tiny, seam: b.seamLen, score });
     }
     res.sort((a, b) => a.score - b.score);
     const seen = new Set(); return res.filter(r => { const k = r.L + '|' + r.sheets + '|' + r.tiny; if (seen.has(k)) return false; seen.add(k); return true; }).slice(0, 4);

@@ -795,6 +795,22 @@
   const secOpen = (k) => (secState[k] ? 'open' : '');
   document.addEventListener('toggle', e => { const d = e.target; if (d.dataset && d.dataset.sec) secState[d.dataset.sec] = d.open; }, true);
   // how many spots between each pair of corner spots (all walls the same, or per wall)
+  // suspended (hung) gypsum ceiling: the clear height of the room = slab height − hanging gap.
+  // r.height stays the finished (clear) height used by walls, paint, 3D, lights and elevations; r.slabH keeps the concrete height.
+  function setHung(r, on, gap, slab) {
+    const S0 = slab || r.slabH || r.height;
+    if (on) { r.slabH = G.r2(S0); r.ceiling.hung = { on: true, gap: G.r2(gap) }; setNetHeight(r, S0 - gap); }
+    else { r.ceiling.hung = { on: false, gap: G.r2(gap) }; if (r.slabH) setNetHeight(r, r.slabH); delete r.slabH; }
+  }
+  function setNetHeight(r, h) { r.height = G.r2(h); r.openings.forEach(o => { if (o.height != null && o.bottom != null) o.top = G.r2(Math.max(0, h - o.height - o.bottom)); }); }
+  function hungForm(r) {
+    const H = r.ceiling.hung || { on: false, gap: 20 }, tall = r.openings.filter(o => o.height + (o.bottom || 0) > r.height + 0.5);
+    return `<div class="sub hungbox"><label class="sw"><input type="checkbox" data-hung="on" ${H.on ? 'checked' : ''}><span><b>🏗 ${t('hungOn')}</b><br><small class="muted">${t('hungHint')}</small></span></label>
+      ${H.on ? `<div class="g2">${lenField(t('slabH'), r.slabH || r.height, 'data-hung="slab"')}${lenField(t('hungGap'), H.gap, 'data-hung="gap"')}</div>
+        <p class="calcinfo">${t('slabH')} <b>${G.fmtNum(r.slabH)}</b> − ${t('hungGap')} <b>${G.fmtNum(H.gap)}</b> = ${t('netH')} <b>${G.fmtNum(r.height)} cm</b>${r.ceiling.design !== 'none' ? ` · ${t('netUnderDesign')} <b>${G.fmtNum(r.height - (r.ceiling.drop || 20))} cm</b>` : ''}</p>
+        ${tall.length ? `<p class="warn">⚠ ${t('hungTallOps')}: ${tall.map(o => t(o.kind) + ' ' + G.fmtNum(o.width) + '×' + G.fmtNum(o.height)).join(', ')}</p>` : ''}` : ''}
+      <label class="sw"><input type="checkbox" data-hung="few" ${r.pro && r.pro.fewJoints ? 'checked' : ''}><span><b>▦ ${t('fewJoints')}</b><br><small class="muted">${t('fewJointsHint')}</small></span></label></div>`;
+  }
   function betweenForm(r, sp) {
     const W = G.walls(r), mode = sp.betweenMode || 'all';
     return `<div class="betw"><label class="sw"><input type="checkbox" data-rp="lights.spots.betweenOn" data-type="bool" ${sp.betweenOn ? 'checked' : ''}><span><b>${t('betweenOn')}</b></span></label>
@@ -859,7 +875,8 @@
         ${chk('cladding.deduct', cl.deduct !== false, t('deduct'))}
         ${clInfo}` : ''}
     </details>
-    <details class="box" data-sec="ceil" ${secOpen('ceil', r.ceiling.design !== 'none' || r.ceilItems.length > 0)}><summary><b>⬜ ${t('gypsumCeiling')}</b> · ${t('cd_' + r.ceiling.design)}</summary>
+    <details class="box" data-sec="ceil" ${secOpen('ceil', r.ceiling.design !== 'none' || r.ceilItems.length > 0)}><summary><b>⬜ ${t('gypsumCeiling')}</b> · ${t('cd_' + r.ceiling.design)}${r.ceiling.hung && r.ceiling.hung.on ? ` · 🏗 ↓${G.fmtNum(r.ceiling.hung.gap)} → ${G.fmtNum(r.height)} cm` : ''}</summary>
+      ${hungForm(r)}
       <div class="patgrid">${CEIL_DESIGNS.map(d => `<button class="pat ${r.ceiling.design === d ? 'on' : ''}" data-cdes="${d}">${ceilSvg(d)}<small>${t('cd_' + d)}</small></button>`).join('')}</div>
       ${r.ceiling.design !== 'none' ? `<div class="g2">${len(t('designWidth'), 'ceiling.width', r.ceiling.width)}${len(t('designDrop'), 'ceiling.drop', r.ceiling.drop)}</div>
         <p class="calcinfo">${t('extraGypsum')}: <b>${G.fmtNum(Q.designExtra(r) / 10000)} m²</b> · ${t('hiddenHint')}</p>` : ''}
@@ -2246,7 +2263,7 @@
       <div class="chips" id="sTypes">${typesHtml()}</div>
       <div class="row"><input id="sTypeIn" class="grow" placeholder="${t('typeName')}"><button class="btn" id="sTypeAdd">＋ ${t('addType')}</button></div>
       <div class="row end"><button class="btn" data-close>${t('cancel')}</button><button class="btn pri" id="sOk">${t('save')}</button></div>
-      <p class="muted center">MHM Plan v3.2.0</p>`, (b, close) => {
+      <p class="muted center">MHM Plan v3.2.1</p>`, (b, close) => {
       let col = S.colColor; const types = clone(S.types || []);
       const setCol = c => { col = c; $('#sColC', b).value = c; $$('.swatch', b).forEach(x => x.classList.toggle('on', x.dataset.c === c)); };
       $$('.swatch', b).forEach(x => x.onclick = () => setCol(x.dataset.c));
@@ -2430,6 +2447,7 @@
     if (el.dataset.rf && roomView) {
       const r = room(roomView), k = el.dataset.rf;
       let v = el.value; if (k === 'height' || k === 'wallT') { v = parse(v); if (!(v >= (k === 'wallT' ? 0 : 1))) { toast(t('invalid')); renderRooms(); return; } }
+      if (k === 'height' && r.ceiling.hung && r.ceiling.hung.on) { commit(() => setHung(r, true, r.ceiling.hung.gap, v)); return; }
       commit(() => { r[k] = v; if (k === 'height') r.openings.forEach(o => { if (o.auto && o.auto.top) o.top = G.r2(v - o.height - o.bottom); else if (o.auto && o.auto.bottom) o.bottom = G.r2(v - o.height - o.top); }); });
       return;
     }
@@ -2440,6 +2458,15 @@
       if (el.dataset.dk) { const k = el.dataset.dk; if (['W', 'H', 'D', 'board'].includes(k) && !(v > 0)) { toast(t('invalid')); renderCarp(); return; } d[k] = (['doors', 'shelves', 'drawers', 'deskDrawers', 'bedDrawers', 'slideDoors'].includes(k)) ? Math.round(v) : v; }
       else { const [i, k] = el.dataset.sk.split('|'); d.sections[+i][k] = ['doors', 'shelves', 'drawers'].includes(k) ? Math.max(0, Math.min(k === 'doors' ? 4 : 20, Math.round(v))) : v; }
       saveDesigns(); if (el.dataset.dk === 'name' || el.dataset.dk === 'notes') return; renderCarp(); return;
+    }
+    if (el.dataset.hung && roomView) {
+      const r = room(roomView), k = el.dataset.hung, H = r.ceiling.hung || { on: false, gap: 20 };
+      if (k === 'few') { commit(() => { r.pro = r.pro || {}; r.pro.fewJoints = el.checked; }); return; }
+      if (k === 'on') { commit(() => setHung(r, el.checked, H.gap || 20)); return; }
+      const v = parse(el.value); if (!(v > 0)) { toast(t('invalid')); renderRooms(); return; }
+      if (k === 'gap') { if (v >= (r.slabH || r.height) - 150) { toast(t('hungTooLow')); renderRooms(); return; } commit(() => setHung(r, true, v)); }
+      if (k === 'slab') commit(() => setHung(r, true, H.gap, v));
+      return;
     }
     if (el.dataset.pw != null && roomView) { const r = room(roomView), k = +el.dataset.pw, v = Math.max(0, Math.round(+el.value || 0)); commit(() => { r.lights.spots.perWall = r.lights.spots.perWall || {}; r.lights.spots.perWall[k] = v; }); return; }
     if (el.dataset.rp && roomView) {
