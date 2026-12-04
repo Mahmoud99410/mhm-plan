@@ -55,7 +55,7 @@
         const full = n === nx * ny && Math.abs((a1 - a0) - o.L) < 0.5 && Math.abs((bb1 - bb0) - o.W) < 0.5;
         const len = r1(pa1 - pa0), wid = r1(pb1 - pb0), frac = n / (nx * ny);
         const corners = [[pa0, pb0], [pa1, pb0], [pa1, pb1], [pa0, pb1]].map(([a, b]) => o.dir ? A.toW(b, a) : A.toW(a, b));
-        pieces.push({ row: j + 1, col: i + 1, full, len: full ? o.L : len, wid: full ? o.W : wid, area: (pa1 - pa0) * (pb1 - pb0) * frac, notRect: frac < 0.98 && !full, corners });
+        pieces.push({ row: j + 1, col: i + 1, full, len: full ? o.L : len, wid: full ? o.W : wid, area: (pa1 - pa0) * (pb1 - pb0) * frac, notRect: frac < 0.98 && !full, corners, a0: pa0, a1: pa1, b0: pb0, b1: pb1 });
       }
     }
     pieces.forEach((p, i) => { p.no = i + 1; });
@@ -113,14 +113,38 @@
   function metal(room, o0) {
     const chk = checkMetal(Object.assign({ system: 'omega', mainGap: 120, furGap: 40, hangGap: 120, bar: 300, screwsPerBoard: 25, dir: 0, boards: 0 }, o0 || {}));
     const o = chk.o, A = axes(room);
-    const furAlong = o.dir ? 'u' : 'v', mainAlong = furAlong === 'u' ? 'v' : 'u';
-    const lines = (along, gap, edge) => {
+    // omega direction: parallel to the long edges of the boards (long joints sit on an omega) or across them (end joints sit on an omega)
+    const para = o.omegaDir !== 'perp', boardA = o.dir ? 'v' : 'u';
+    const furAlong = para ? boardA : (boardA === 'u' ? 'v' : 'u'), mainAlong = furAlong === 'u' ? 'v' : 'u';
+    const lines = (along, gap, edge, ats) => {
       const a0 = along === 'u' ? A.v0 : A.u0, a1 = along === 'u' ? A.v1 : A.u1, out = [];
-      for (const at of evenly(a0, a1, gap, edge)) for (const [s, e] of cut(A.loc, along, at)) out.push({ at, s, e, len: e - s, along });
+      for (const at of ats || evenly(a0, a1, gap, edge)) for (const [s, e] of cut(A.loc, along, at)) out.push({ at, s, e, len: e - s, along });
       return out;
     };
     const two = o.system === 'twoLevel';
-    const fur = lines(furAlong, o.furGap, 5), mains = two ? lines(mainAlong, o.mainGap, 30) : [];
+    // every joint between two boards that runs along the omegas must fall on the CENTRE of an omega:
+    // half of the omega face carries one board, the other half the next board
+    const omegaW = Math.max(2, +o.omegaW || 5), joints = [];
+    let furAts = null;
+    if (o.alignJoints !== false) {
+      const bp = o.boardPlan || boards(room, o), bA = boardA;
+      // joint coordinate along the axis across the omegas
+      const key = furAlong === 'u' ? 'v' : 'u', useA = key === bA, E = p => useA ? [[p.a0, p.b0, p.b1], [p.a1, p.b0, p.b1]] : [[p.b0, p.a0, p.a1], [p.b1, p.a0, p.a1]];
+      const edges = []; bp.pieces.forEach((p, i) => E(p).forEach(([c, s0, s1], k) => edges.push({ c, s0, s1, i, k })));
+      for (const e of edges) if (e.k === 1) for (const f of edges) if (f.k === 0 && f.i !== e.i && Math.abs(e.c - f.c) < 0.6 && Math.min(e.s1, f.s1) - Math.max(e.s0, f.s0) > 1) { if (!joints.some(x => Math.abs(x - e.c) < 0.6)) joints.push(e.c); break; }
+      joints.sort((x, y) => x - y);
+      const lo = key === 'u' ? A.u0 : A.v0, hi = key === 'u' ? A.u1 : A.v1, gap = o.furGap, ats = [];
+      // between two fixed points place the fewest omegas that keep the spacing ≤ the chosen gap
+      const fill = (x0, x1, inc0, inc1) => { const n = Math.max(1, Math.ceil((x1 - x0) / gap - 1e-6)); for (let i = inc0 ? 0 : 1; i <= (inc1 ? n : n - 1); i++) ats.push(x0 + (x1 - x0) * i / n); };
+      // the omega next to a wall is skipped when a joint omega is already within 20 cm of it (the C-channel on the wall carries that edge)
+      const mid = joints.filter(j => j > lo + 2 && j < hi - 2), pts = [];
+      if (!mid.length || mid[0] - lo > 20) pts.push(lo + 5); pts.push(...mid); if (!mid.length || hi - mid[mid.length - 1] > 20) pts.push(hi - 5);
+      if (pts.length === 1) ats.push(pts[0]);
+      for (let i = 0; i < pts.length - 1; i++) fill(pts[i], pts[i + 1], i === 0, true);
+      furAts = ats.filter((x, i) => !i || x - ats[i - 1] > 0.5);
+    }
+    const fur = lines(furAlong, o.furGap, 5, furAts), mains = two ? lines(mainAlong, o.mainGap, 30) : [];
+    const spacings = []; { const ats = [...new Set(fur.map(l => Math.round(l.at * 10) / 10))].sort((x, y) => x - y); for (let i = 1; i < ats.length; i++) spacings.push(ats[i] - ats[i - 1]); }
     // hangers sit ON the profile that carries the load: on the omegas (direct system) or on the main channels (two-level)
     let hangers = 0; const hangPts = [];
     // near wall: a hanger close to each wall; otherwise the C-channel fixed on the wall carries the end and the first hanger is one spacing away
@@ -145,7 +169,10 @@
     out.push({ key: 'mtCchWall', len: cch.perim, bars: cch.wallBars, waste: cch.wallWaste }, { key: 'mtCchHang', len: hangers * hangL, bars: hBars, count: hangers }, { key: 'mtStuds', count: Math.ceil(steps / 60) }, { key: 'mtHangers', count: hangers, gap: o.hangGap },
       { key: 'mtScrews', count: Math.ceil((o.boards || 0) * o.screwsPerBoard) }, { key: 'mtAnchors', count: hangers + Math.ceil(perim / 60) });
     if (track.len) out.push({ key: 'mtTrack', len: track.len, bars: track.bars, waste: track.waste });
-    return { o, warn: chk.warn, two, cch, track, angleLen, fur: fur.map((l, i) => lab(l, pf.lines[i])), mains: mains.map((l, i) => lab(l, pm.lines[i])), hangPts, bins: { omega: pf.bins, main: pm.bins }, lines: out };
+    const jointSeg = c => furAlong === 'u' ? cut(A.loc, 'u', c).map(([s, e]) => [A.toW(s, c), A.toW(e, c)]) : cut(A.loc, 'v', c).map(([s, e]) => [A.toW(c, s), A.toW(c, e)]);
+    const jlo = furAlong === 'u' ? A.v0 : A.u0;
+    const align = { on: o.alignJoints !== false, para, omegaW, fromWall: joints.map(j => j - jlo), bearing: omegaW / 2, joints, jointSegs: joints.map(jointSeg), maxGap: spacings.length ? Math.max(...spacings) : 0, minGap: spacings.length ? Math.min(...spacings) : 0, spacings, onOmega: joints.filter(j => fur.some(l => Math.abs(l.at - j) < 0.6)).length };
+    return { o, warn: chk.warn, two, cch, track, angleLen, align, fur: fur.map((l, i) => lab(l, pf.lines[i])), mains: mains.map((l, i) => lab(l, pm.lines[i])), hangPts, bins: { omega: pf.bins, main: pm.bins }, lines: out };
   }
 
   // ---------- waste optimiser: try board lengths, directions, joint pattern and start wall ----------
@@ -282,13 +309,15 @@
     W.forEach(w => { const [x, y] = V.X({ x: (w.a.x + w.b.x) / 2, y: (w.a.y + w.b.y) / 2 }), k = 22 * fs / (Math.hypot(x - cx, y - cy) || 1); ctx.fillStyle = '#0f766e'; ctx.fillText(w.code + ' ' + Math.round(w.length), x + (x - cx) * k, y + (y - cy) * k); });
     return path;
   }
-  function drawBoards(ctx, w, h, room, res, fs) {
+  function drawBoards(ctx, w, h, room, res, fs, met) {
     fs = fs || 1; const V = frameView(room, w, h, 60 * fs), path = base(ctx, room, V, fs);
     for (const p of res.pieces) {
       path(p.corners); ctx.fillStyle = p.full ? 'rgba(148,163,184,.35)' : 'rgba(251,191,36,.35)'; ctx.fill(); ctx.strokeStyle = p.full ? '#475569' : '#b45309'; ctx.lineWidth = 1.5 * fs; ctx.stroke();
       const c = G.centroid(p.corners), [x, y] = V.X(c); ctx.fillStyle = '#0f172a'; ctx.font = `bold ${13 * fs}px system-ui`; ctx.fillText('#' + p.no, x, y - 8 * fs);
       ctx.font = `${11 * fs}px system-ui`; ctx.fillStyle = p.full ? '#334155' : '#92400e'; ctx.fillText('\u2066' + (p.full ? res.o.L + '×' + res.o.W : Math.round(p.len) + '×' + Math.round(p.wid)) + '\u2069', x, y + 8 * fs);
     }
+    // the omegas under the boards (true width), so you can see every joint sits on the middle of one
+    if (met && met.fur) { ctx.save(); for (const l of met.fur) { const [a, b] = l.seg.map(V.X); ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.strokeStyle = 'rgba(13,148,136,.55)'; ctx.lineWidth = Math.max(2 * fs, met.align.omegaW * V.s); ctx.stroke(); } ctx.restore(); }
   }
   function drawMetal(ctx, w, h, room, res, fs) {
     fs = fs || 1; const V = frameView(room, w, h, 60 * fs); base(ctx, room, V, fs);
@@ -309,7 +338,11 @@
       line([at(l.full * bar / L), b], '#f97316', lw + 1);
       for (let i = 1; i <= l.full; i++) { const [x, y] = V.X(at(Math.min(1, i * bar / L))); ctx.beginPath(); ctx.arc(x, y, 3.5 * fs, 0, 7); ctx.fillStyle = '#111827'; ctx.fill(); }
     };
-    res.mains.forEach(l => spliced(l, '#2563eb', 4)); res.fur.forEach(l => spliced(l, res.two ? '#64748b' : '#0d9488', res.two ? 2 : 3));
+    res.mains.forEach(l => spliced(l, '#2563eb', 4));
+    // omegas drawn at their real face width; board joints as a thin dashed line that must run along an omega centre
+    const ow = res.align ? Math.max(3, res.align.omegaW * V.s / fs) : 3;
+    res.fur.forEach(l => spliced(l, res.two ? '#64748b' : '#0d9488', ow));
+    if (res.align && res.align.on) { ctx.save(); ctx.setLineDash([6 * fs, 4 * fs]); for (const sg of res.align.jointSegs.flat()) line(sg, '#db2777', 1.6); ctx.restore(); }
     res.hangPts.forEach(p => { const [x, y] = V.X(p); ctx.beginPath(); ctx.arc(x, y, 4.5 * fs, 0, 7); ctx.fillStyle = '#dc2626'; ctx.fill(); });
     res.fur.forEach((l, k) => label(l, res.two ? '#334155' : '#0f766e', k)); res.mains.forEach((l, k) => label(l, '#1d4ed8', k));
   }

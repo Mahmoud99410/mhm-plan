@@ -202,7 +202,10 @@
     if (o.tBoards) {
       doc.newPage(); doc.heading('🧩 ' + t('tt_boards') + ' — ' + r.name, 2);
       doc.stats([[t('fullBoards'), String(b.full)], [t('cutBoards'), String(b.cutSheets)], [t('totalBoards'), String(b.total) + ' (' + po.L + '×' + po.W + ')']]);
-      doc.image(cv((c, w, h) => Pro.drawBoards(c, w, h, r, b, 1.5)), 1100, 820);
+      const mb = Pro.metal(r, Object.assign({}, po, { boards: b.total, boardPlan: b }));
+      doc.image(cv((c, w, h) => Pro.drawBoards(c, w, h, r, b, 1.5, po.showOmega !== false ? mb : undefined)), 1100, 820);
+      doc.stats([[t('jointsLen'), G.fmtNum(b.seamLen / 100, 1) + ' m'], [t('jointsN'), b.pieces.length + ' ' + t('piecesW')], [t('wastePct'), G.fmtNum(b.wastePct, 0) + '%']].concat(mb.align.on ? [[t('omegaW'), G.fmtNum(mb.align.omegaW, 1) + ' cm → ' + G.fmtNum(mb.align.bearing, 1) + ' cm']] : []));
+      if (mb.align.on) doc.text('🧷 ' + t('jointsOnOmega').replace('{n}', mb.align.joints.length).replace('{w}', G.fmtNum(mb.align.bearing, 1)), { size: 18, color: '#0f766e' });
       doc.table([{ label: '#', w: 0.8, num: 1 }, { label: t('rowCol'), w: 1.4, num: 1 }, { label: 'cm', w: 2, num: 1 }, { label: '', w: 2.6 }], b.pieces.map(p => [String(p.no), p.row + '/' + p.col, p.full ? po.L + '×' + po.W : Math.round(p.len) + '×' + Math.round(p.wid), p.full ? t('fullBoard') : p.notRect ? t('shapedCut') : t('straightCut')]), { size: 16 });
       if (b.strips.length) doc.text(t('stripsInfo') + ': ' + b.strips.map(s => Math.round(s.len) + '×' + Math.round(s.h)).join(' · ') + ' cm', { size: 17, color: '#475569' });
     }
@@ -210,6 +213,14 @@
       const m = Pro.metal(r, Object.assign({}, po, { boards: b.total }));
       doc.newPage(); doc.heading('🔩 ' + t('tt_metal') + ' — ' + r.name, 2);
       doc.image(cv((c, w, h) => Pro.drawMetal(c, w, h, r, m, 1.5)), 1100, 820);
+      doc.stats([[t('omegaBarL'), G.fmtNum(m.o.bar, 0)], [t('cchBarL'), G.fmtNum(m.cch.bar, 0)], [t('hangerLen'), G.fmtNum(m.cch.hangL, 0) + ' cm']]);
+      if (m.align.on) {
+        doc.heading('🧷 ' + t('omegaJointT'), 3);
+        doc.text(t('od_' + (m.align.para ? 'para' : 'perp')) + ' · ' + t('omegaW') + ' ' + G.fmtNum(m.align.omegaW, 1) + ' cm · ' + t('bearingEach') + ' ' + G.fmtNum(m.align.bearing, 1) + ' cm', { size: 18 });
+        doc.text(t('jointsOnOmega').replace('{n}', m.align.joints.length).replace('{w}', G.fmtNum(m.align.bearing, 1)), { size: 18, color: '#0f766e' });
+        if (m.align.fromWall.length) doc.text(t('jointsAt') + ': ' + m.align.fromWall.map(j => G.fmtNum(j, 0)).join(' · ') + ' cm', { size: 17, color: '#475569' });
+        doc.text(t('omegaSpacing') + ': ' + m.align.spacings.map(x => G.fmtNum(x, 0)).join(' · ') + ' cm', { size: 17, color: '#475569' });
+      }
       doc.text(t(m.two ? 'metalLegend2' : 'metalLegend1'), { size: 17, color: '#475569' });
       doc.table([{ label: t('item'), w: 3 }, { label: t('length'), w: 1.6, num: 1 }, { label: t('qty'), w: 1.6, num: 1 }], m.lines.map(l => [t(l.key) + (l.gap ? ' (' + l.gap + ' cm)' : ''), l.len != null ? G.fmtNum(l.len / 100, 1) + ' m' : '', l.bars != null ? l.bars + ' ' + t('barsW') + ' × ' + (/^mtCch/.test(l.key) ? m.cch.bar : l.key === 'mtTrack' ? m.track.bar : m.o.bar) : String(l.count)]), { size: 18 });
       doc.heading('🔩 ' + t('cchCutT'), 3);
@@ -499,6 +510,11 @@
   }
   // one set of pages → PDF or a self-contained HTML page (opens in any browser, prints like the PDF)
   function output(doc, fmt, title, rtl) {
+    if (fmt === 'png') { // all pages stacked in one tall picture
+      const w = doc.pages[0].width, hs = doc.pages.map(c => c.height), H = Math.min(32000, hs.reduce((a, b) => a + b, 0)), big = document.createElement('canvas'); big.width = w; big.height = H;
+      const x = big.getContext('2d'); let y = 0; doc.pages.forEach(c => { x.drawImage(c, 0, y); y += c.height; });
+      return new Promise(res => big.toBlob(res, 'image/png'));
+    }
     if (fmt === 'html') {
       const esc = x => String(x).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
       const pages = doc.pages.map((c, i) => `<section class="pg"><img alt="${i + 1}" src="${c.toDataURL('image/jpeg', 0.88)}"></section>`).join('\n');
@@ -579,5 +595,5 @@ ${pages}</body></html>`;
     doc.finish(t);
     return output(doc, ctx.format, title + ' — ' + t('forCarpenter'), rtl);
   }
-  root.Report = { build, buildCarpenter, buildQuote, buildStatement, Doc, planCanvas, output, loadImg };
+  root.Report = { build, buildCarpenter, buildQuote, buildStatement, Doc, planCanvas, output, loadImg, proPages };
 })(window);

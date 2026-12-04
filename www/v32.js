@@ -200,7 +200,7 @@
   async function writeToSavePath(name, data, mime, v) {
     v = v || SP(); const isB = data instanceof Blob;
     if (v.mode === 'tree') { const F = cap() && cap().Folder; if (!F) throw new Error('Folder plugin'); const arg = { uri: v.uri, name, mime: mime || 'application/json' }; if (isB) arg.base64 = await b64(data); else arg.text = data; await F.write(arg); return spLabel(v) + '/' + name; }
-    if (v.mode === 'folder') { if (isB) throw new Error('binary'); const r = await root.mhmDesktop.writeFile(v.folder, name, data); if (!r.ok) throw new Error(r.error); return r.path; }
+    if (v.mode === 'folder') { const r = isB ? await root.mhmDesktop.writeFile(v.folder, name, '', await b64(data)) : await root.mhmDesktop.writeFile(v.folder, name, data); if (!r.ok) throw new Error(r.error); return r.path; }
     if (v.mode === 'phone') { const FS = cap() && cap().Filesystem; await FS.writeFile(Object.assign({ path: v.sub + '/' + name, directory: v.dir || 'DOCUMENTS', recursive: true }, isB ? { data: await b64(data) } : { data, encoding: 'utf8' })); return spLabel(v) + '/' + name; }
     throw new Error(t('spNone'));
   }
@@ -211,6 +211,53 @@
   }
   let spT = 0;
   root.addEventListener('mhm:saved', () => { const v = SP(); if (v.mode === 'none' || !v.auto) return; clearTimeout(spT); spT = setTimeout(() => { const C = A(); if (C.P) saveProjectTo(C.P, true); }, 4000); });
+  // ---- choose a file name and where it goes (share/save · my folder · pick a folder now) ----
+  const EXT = { pdf: '.pdf', png: '.png', html: '.html', json: '.json', md: '.md', zip: '.zip' }, MIME = { pdf: 'application/pdf', png: 'image/png', html: 'text/html', json: 'application/json', md: 'text/markdown', zip: 'application/zip' };
+  function destHtml(name) {
+    const my = SP().mode !== 'none', canPick = (native() && cap() && cap().Folder) || !!root.mhmDesktop, last = A().LS.get('exportDest', 'share');
+    const cur = last === 'my' && !my ? 'share' : last === 'pick' && !canPick ? 'share' : last;
+    return `<div class="destbox"><label class="fld"><span>✏ ${t('fileName')}</span><input id="dxName" value="${esc(name)}"></label>
+      <div class="fld"><span>📍 ${t('saveWhere')}</span><div class="seg wrapseg">
+        <button data-dx="share" class="${cur === 'share' ? 'on' : ''}">📲 ${t(native() ? 'dxShare' : 'dxDownload')}</button>
+        ${my ? `<button data-dx="my" class="${cur === 'my' ? 'on' : ''}">📁 ${t('spMyFolder')}</button>` : ''}
+        ${canPick ? `<button data-dx="pick" class="${cur === 'pick' ? 'on' : ''}">📂 ${t('dxPick')}</button>` : ''}
+      </div>${my ? `<small class="muted" id="dxMyL" ${cur === 'my' ? '' : 'hidden'}>${esc(spLabel())}</small>` : ''}</div></div>`;
+  }
+  function bindDest(b) {
+    let dest = $('[data-dx].on', b) ? $('[data-dx].on', b).dataset.dx : 'share';
+    $$('[data-dx]', b).forEach(x => x.onclick = () => { dest = x.dataset.dx; $$('[data-dx]', b).forEach(y => y.classList.toggle('on', y === x)); const l = $('#dxMyL', b); if (l) l.hidden = dest !== 'my'; A().LS.set('exportDest', dest); });
+    return {
+      name: () => safeName($('#dxName', b).value),
+      async save(blob, fileName, mime) {
+        const C = A();
+        if (dest === 'share') return C.saveOrShare(blob, fileName, mime);
+        let v = SP();
+        if (dest === 'pick') {
+          if (native()) { try { const r = await cap().Folder.pick(); v = { mode: 'tree', uri: r.uri, label: r.name || r.path }; } catch (e) { if (!/cancel/i.test(String(e.message || e))) C.toast(String(e.message || e)); return; } }
+          else { const d = await root.mhmDesktop.chooseFolder(); if (!d) return; v = { mode: 'folder', folder: d }; }
+        }
+        try { const w = await writeToSavePath(fileName, blob, mime, v); C.toast('✓ ' + t('savedTo') + ': ' + w, 4500); }
+        catch (e) { C.toast('✕ ' + (e.message || e) + ' → ' + t('dxShare'), 4000); C.saveOrShare(blob, fileName, mime); }
+      },
+    };
+  }
+  // export: pick the format, the file name and the place
+  function exportDialog(o) {
+    const C = A(); let fk = A().LS.get('exportFmt', o.formats[0]); if (!o.formats.includes(fk)) fk = o.formats[0]; const x = {};
+    C.sheet('📤 ' + t('exportT'), `<div class="fld"><span>📄 ${t('fileType')}</span><div class="seg">${o.formats.map(k => `<button data-ef="${k}" class="${k === fk ? 'on' : ''}">${{ pdf: '📄 PDF', png: '🖼 ' + t('fmtImage'), html: '🌐 HTML' }[k] || k}</button>`).join('')}</div></div>
+      <p class="muted small" id="efHint">${t('ef_' + fk)}</p>
+      ${o.extra ? `<label class="sw" id="efX" ${fk === 'png' ? '' : 'hidden'}><input type="checkbox" id="efXc"><span>${o.extra.label}</span></label>` : ''}
+      ${destHtml(o.name)}
+      <div class="row end"><button class="btn" data-close>${t('cancel')}</button><button class="btn pri" id="efGo">💾 ${t('saveBtn')}</button></div>`, (b, close) => {
+      const D = bindDest(b);
+      $$('[data-ef]', b).forEach(y => y.onclick = () => { fk = y.dataset.ef; A().LS.set('exportFmt', fk); $$('[data-ef]', b).forEach(z => z.classList.toggle('on', z === y)); $('#efHint', b).textContent = t('ef_' + fk); const e = $('#efX', b); if (e) e.hidden = fk !== 'png'; });
+      $('#efGo', b).onclick = async () => {
+        const g = $('#efGo', b); g.disabled = true; g.textContent = '⏳';
+        try { if (o.extra) x[o.extra.key] = $('#efXc', b).checked; const blob = await o.build(fk, x); const nm = D.name() + EXT[fk]; close(); await D.save(blob, nm, MIME[fk]); }
+        catch (e) { C.toast('✕ ' + (e.message || e)); g.disabled = false; g.textContent = '💾 ' + t('saveBtn'); }
+      };
+    });
+  }
   function savePathSheet() {
     const C = A(), v = SP(), canTree = native() && cap() && cap().Folder, canDesk = !!root.mhmDesktop;
     C.sheet('📁 ' + t('spT'), `<p class="muted small">${t('spIntro')}</p>
@@ -316,16 +363,17 @@
     const blob = root.Report.output(doc, fmtK === 'html' ? 'html' : 'pdf', base, rtl);
     return { blob, name: base + (fmtK === 'html' ? '.html' : '.pdf'), mime: fmtK === 'html' ? 'text/html' : 'application/pdf' };
   }
-  async function packFile(scope, fmtK, r) {
+  async function packFile(scope, fmtK, r, D) {
     const C = A(), o = packOpt();
     if (fmtK === 'copy') { const spec = houseSpec(filtered(scope === 'house' ? C.P.rooms : [r], o)); try { await navigator.clipboard.writeText(fullPrompt(spec, scope, o)); C.toast('✓ ' + t('copied')); } catch (e) { C.toast('✕'); } return; }
     if (fmtK === 'zip') {
       const files = []; for (const k of ['png', 'pdf', 'json']) { const f = await packBlob(scope, k, r, o); files.push({ name: f.name, data: new Uint8Array(await f.blob.arrayBuffer()) }); }
       const base = (scope === 'house' ? C.P.name : r.name) + ' - AI';
       files.push({ name: (root.I18n.lang === 'ar' ? 'اقرأني' : 'README') + '.txt', data: new TextEncoder().encode(t('zipReadme')) });
-      return C.saveOrShare(zip(files), base + '.zip', 'application/zip');
+      const nm = D ? D.name() : base; files.forEach(f => { f.name = f.name.replace(base, nm); });
+      return D ? D.save(zip(files), nm + '.zip', 'application/zip') : C.saveOrShare(zip(files), base + '.zip', 'application/zip');
     }
-    const f = await packBlob(scope, fmtK, r, o); return C.saveOrShare(f.blob, f.name, f.mime);
+    const f = await packBlob(scope, fmtK, r, o); if (D) { const ext = f.name.slice(f.name.lastIndexOf('.')); return D.save(f.blob, D.name() + ext, f.mime); } return C.saveOrShare(f.blob, f.name, f.mime);
   }
   // tiny ZIP writer (stored, no compression) — enough for a few files
   const CRC = (() => { const tb = new Uint32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; tb[n] = c >>> 0; } return d => { let c = 0xFFFFFFFF; for (let i = 0; i < d.length; i++) c = tb[(c ^ d[i]) & 255] ^ (c >>> 8); return (c ^ 0xFFFFFFFF) >>> 0; }; })();
@@ -351,6 +399,7 @@
     C.sheet('🤖 ' + t('aiPackT'), `<p class="muted small">${t('aiPackIntro')}</p>
       <div class="seg">${r ? `<button data-sc="room" class="on">🚪 ${esc(r.name)}</button>` : ''}<button data-sc="house" class="${r ? '' : 'on'}">🏠 ${t('wholeHouse')}</button></div>
       <h4>☑ ${t('pkInclude')}</h4><div class="optchips"><label class="optchip fixed"><input type="checkbox" checked disabled><span>📐 ${t('pk_dims')}</span></label>${opt('openings', '🚪')}${opt('furn', '🛋')}${opt('ceiling', '💡')}${opt('finishes', '🎨')}${opt('prompt', '📝')}</div>
+      ${destHtml((scope === 'house' ? C.P.name : r.name) + ' - AI')}
       <button class="dest best" data-pk="zip"><span>📦</span><div><b>${t('pkZip')}</b><small>${t('pkZipSub')}</small></div><em>⭐ ${t('recommended')}</em></button>
       <div class="dest-grid">
         <button class="dest" data-pk="png"><span>🖼</span><b>${t('fmtImage')}</b><small>PNG · ${t('planPlusDims')}</small></button>
@@ -362,7 +411,9 @@
       </div><p class="tipbox">💡 ${t('aiPackTip')}</p>`, (b) => {
       $$('[data-sc]', b).forEach(x => x.onclick = () => { scope = x.dataset.sc; $$('[data-sc]', b).forEach(y => y.classList.toggle('on', y === x)); });
       $$('[data-po2]', b).forEach(x => x.onchange = () => { const v = packOpt(); v[x.dataset.po2] = x.checked; C.LS.set('aiPackOpt', v); });
-      $$('[data-pk]', b).forEach(x => x.onclick = async () => { x.disabled = true; try { await packFile(scope, x.dataset.pk, r); } catch (e) { C.toast('✕ ' + (e.message || e)); } x.disabled = false; });
+      const D = bindDest(b);
+      $$('[data-sc]', b).forEach(x => x.addEventListener('click', () => { const n = $('#dxName', b); if (n && /- AI$/.test(n.value)) n.value = (scope === 'house' ? C.P.name : r.name) + ' - AI'; }));
+      $$('[data-pk]', b).forEach(x => x.onclick = async () => { x.disabled = true; try { await packFile(scope, x.dataset.pk, r, D); } catch (e) { C.toast('✕ ' + (e.message || e)); } x.disabled = false; });
     }, { wide: true });
   }
 
@@ -549,5 +600,5 @@ Return ONLY JSON:
   let pend = 0;
   const watch = () => { const el = document.getElementById('page-rooms'); if (el) new MutationObserver(() => { cancelAnimationFrame(pend); pend = requestAnimationFrame(() => { try { after(); } catch (e) { console.error(e); } }); }).observe(el, { childList: true, subtree: true }); setTimeout(after, 500); };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', watch); else watch();
-  root.V32 = { savePathSheet, writeToSavePath, spLabel: () => (SP().mode === 'none' ? '' : spLabel()), zip, packBlob, action, after, syncAll, syncSheet, aiPackSheet, furnishSheet, materialsSheet, scanFurnSheet, roomSpec, promptText, hashOf, placeItems };
+  root.V32 = { exportDialog, savePathSheet, writeToSavePath, spLabel: () => (SP().mode === 'none' ? '' : spLabel()), zip, packBlob, action, after, syncAll, syncSheet, aiPackSheet, furnishSheet, materialsSheet, scanFurnSheet, roomSpec, promptText, hashOf, placeItems };
 })(window);

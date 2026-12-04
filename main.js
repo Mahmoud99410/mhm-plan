@@ -40,7 +40,7 @@ else {
     });
     ipcMain.handle('mhm:chooseFolder', async () => { const r = await dialog.showOpenDialog(win, { properties: ['openDirectory', 'createDirectory'] }); return r.canceled ? null : r.filePaths[0]; });
     const safe = (dir, name) => { const f = path.join(dir, path.basename(String(name))); return f; };
-    ipcMain.handle('mhm:writeFile', async (_e, { dir, name, text }) => { try { fs.mkdirSync(dir, { recursive: true }); const f = safe(dir, name); fs.writeFileSync(f, text, 'utf8'); return { ok: true, path: f }; } catch (err) { return { ok: false, error: String(err.message || err) }; } });
+    ipcMain.handle('mhm:writeFile', async (_e, { dir, name, text, b64 }) => { try { fs.mkdirSync(dir, { recursive: true }); const f = safe(dir, name); if (b64) fs.writeFileSync(f, Buffer.from(b64, 'base64')); else fs.writeFileSync(f, text, 'utf8'); return { ok: true, path: f }; } catch (err) { return { ok: false, error: String(err.message || err) }; } });
     ipcMain.handle('mhm:readFile', async (_e, { dir, name }) => { try { return { ok: true, text: fs.readFileSync(safe(dir, name), 'utf8') }; } catch (err) { return { ok: false, error: String(err.message || err) }; } });
     ipcMain.handle('mhm:listDir', async (_e, { dir }) => { try { return { ok: true, files: fs.readdirSync(dir).filter(n => n.endsWith('.json')).map(n => ({ name: n, mtime: fs.statSync(path.join(dir, n)).mtimeMs })) }; } catch (err) { return { ok: false, error: String(err.message || err) }; } });
     ipcMain.handle('mhm:open', async (_e, url) => { if (/^https:\/\//.test(url)) shell.openExternal(url); });
