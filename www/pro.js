@@ -123,19 +123,29 @@
     const fur = lines(furAlong, o.furGap, 5), mains = two ? lines(mainAlong, o.mainGap, 30) : [];
     // hangers sit ON the profile that carries the load: on the omegas (direct system) or on the main channels (two-level)
     let hangers = 0; const hangPts = [];
-    for (const m of (two ? mains : fur)) for (const p of evenly(m.s, m.e, o.hangGap, Math.min(Math.max(15, o.hangGap / 3), m.len / 2))) { hangers++; hangPts.push(m.along === 'u' ? A.toW(p, m.at) : A.toW(m.at, p)); }
-    let steps = 0; try { const ds = Cl().design(room); for (const sl of ds.slabs) if (sl.attached && !sl.beam) for (const h of sl.holes) steps += G.perimeter(h); else if (!sl.attached) steps += G.perimeter(sl.outer); } catch (e) { /* */ }
+    // near wall: a hanger close to each wall; otherwise the C-channel fixed on the wall carries the end and the first hanger is one spacing away
+    const hEdge = m => o.hangNearWall === false ? Math.min(o.hangGap, m.len / 2) : Math.min(Math.max(15, o.hangGap / 3), m.len / 2);
+    for (const m of (two ? mains : fur)) for (const p of evenly(m.s, m.e, o.hangGap, hEdge(m))) { hangers++; hangPts.push(m.along === 'u' ? A.toW(p, m.at) : A.toW(m.at, p)); }
+    let steps = 0, curves = []; try { const ds = Cl().design(room); for (const sl of ds.slabs) { const rings = sl.attached && !sl.beam ? sl.holes : !sl.attached ? [sl.outer] : []; for (const h of rings) { steps += G.perimeter(h); if (h.length > 8) curves.push(G.perimeter(h)); } } } catch (e) { /* */ }
     const perim = G.perimeter(room.corners), angleLen = perim + 2 * steps;
     const pf = packBars(fur.map(l => l.len), o.bar), pm = packBars(mains.map(l => l.len), o.bar), pa = packBars([perim].concat(steps ? [steps, steps] : []), o.bar);
     const seg = l => l.along === 'u' ? [A.toW(l.s, l.at), A.toW(l.e, l.at)] : [A.toW(l.at, l.s), A.toW(l.at, l.e)];
     const lab = (l, p) => ({ seg: seg(l), len: l.len, full: p.full, rem: p.rem, bin: p.bin });
     const furLen = fur.reduce((t, l) => t + l.len, 0), mainLen = mains.reduce((t, l) => t + l.len, 0);
+    // C-channel: hanger pieces cut from full bars + the angle around every wall (and the steps of the design)
+    const hung = room.ceiling && room.ceiling.hung && room.ceiling.hung.on;
+    const cchBar = +o.cchBar || 300, hangL = Math.min(cchBar, +o.hangL || (hung ? room.ceiling.hung.gap + 10 : 40)), perBar = Math.max(1, Math.floor(cchBar / hangL + 1e-6));
+    const hBars = Math.ceil(hangers / perBar), lastN = hangers - (hBars - 1) * perBar;
+    const wallLens = G.walls(room).map(w => ({ code: w.code, len: w.length })), pw = packBars(wallLens.map(w => w.len).concat(steps ? [steps] : []), cchBar);
+    const cch = { bar: cchBar, hangL, perBar, hangers, hBars, left: cchBar - perBar * hangL, lastN, lastLeft: cchBar - lastN * hangL, walls: wallLens.map((w, i) => Object.assign(w, pw.lines[i])), steps, perim: perim + steps, wallBars: pw.bars, wallWaste: pw.waste, total: hBars + pw.bars, hung };
+    const trackBar = +o.trackBar || 300, pt = packBars(curves.map(c => c * 1.03), trackBar), track = { bar: trackBar, len: curves.reduce((t, c) => t + c, 0), n: curves.length, bars: pt.bars, waste: pt.waste };
     const out = [];
     if (two) out.push({ key: 'mtMain', len: mainLen, bars: pm.bars, gap: o.mainGap, waste: pm.waste });
     out.push({ key: 'mtOmega', len: furLen, bars: pf.bars, gap: o.furGap, waste: pf.waste, n: fur.length });
-    out.push({ key: 'mtAngle', len: angleLen, bars: pa.bars }, { key: 'mtStuds', count: Math.ceil(steps / 60) }, { key: 'mtHangers', count: hangers, gap: o.hangGap },
+    out.push({ key: 'mtCchWall', len: cch.perim, bars: cch.wallBars, waste: cch.wallWaste }, { key: 'mtCchHang', len: hangers * hangL, bars: hBars, count: hangers }, { key: 'mtStuds', count: Math.ceil(steps / 60) }, { key: 'mtHangers', count: hangers, gap: o.hangGap },
       { key: 'mtScrews', count: Math.ceil((o.boards || 0) * o.screwsPerBoard) }, { key: 'mtAnchors', count: hangers + Math.ceil(perim / 60) });
-    return { o, warn: chk.warn, two, fur: fur.map((l, i) => lab(l, pf.lines[i])), mains: mains.map((l, i) => lab(l, pm.lines[i])), hangPts, bins: { omega: pf.bins, main: pm.bins }, lines: out };
+    if (track.len) out.push({ key: 'mtTrack', len: track.len, bars: track.bars, waste: track.waste });
+    return { o, warn: chk.warn, two, cch, track, angleLen, fur: fur.map((l, i) => lab(l, pf.lines[i])), mains: mains.map((l, i) => lab(l, pm.lines[i])), hangPts, bins: { omega: pf.bins, main: pm.bins }, lines: out };
   }
 
   // ---------- waste optimiser: try board lengths, directions, joint pattern and start wall ----------
@@ -284,12 +294,22 @@
     fs = fs || 1; const V = frameView(room, w, h, 60 * fs); base(ctx, room, V, fs);
     const line = (seg, col, lw) => { ctx.beginPath(); const [a, b] = seg.map(V.X); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.strokeStyle = col; ctx.lineWidth = lw * fs; ctx.stroke(); };
     const label = (l, col, k) => { // how many stock pieces this line uses
-      const [a, b] = l.seg.map(V.X), mx = a[0] + (b[0] - a[0]) * 0.5, my = a[1] + (b[1] - a[1]) * 0.5, txt = (l.full ? l.full + '×' + Math.round(res.o.bar) : '') + (l.rem > 1 ? (l.full ? '+' : '') + Math.round(l.rem) : '');
+      const [a, b] = l.seg.map(V.X), mx = a[0] + (b[0] - a[0]) * 0.5, my = a[1] + (b[1] - a[1]) * 0.5, txt = (l.full ? (l.full > 1 ? l.full + '×' : '') + Math.round(res.o.bar) : '') + (l.rem > 1 ? (l.full ? ' + ' : '') + Math.round(l.rem) : '');
       ctx.save(); ctx.translate(mx, my); const ang = Math.atan2(b[1] - a[1], b[0] - a[0]); ctx.rotate(Math.abs(ang) > Math.PI / 2 ? ang + Math.PI : ang);
-      ctx.font = `bold ${10 * fs}px system-ui`; const tw = ctx.measureText(txt).width + 8 * fs; ctx.fillStyle = '#fff'; ctx.fillRect(-tw / 2, -7 * fs + (k % 2 ? 9 * fs : -9 * fs), tw, 14 * fs);
+      ctx.direction = 'ltr'; ctx.font = `bold ${10 * fs}px system-ui`; const tw = ctx.measureText(txt).width + 8 * fs; ctx.fillStyle = '#fff'; ctx.fillRect(-tw / 2, -7 * fs + (k % 2 ? 9 * fs : -9 * fs), tw, 14 * fs);
       ctx.fillStyle = col; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(txt, 0, k % 2 ? 9 * fs : -9 * fs); ctx.restore();
     };
-    res.mains.forEach(l => line(l.seg, '#2563eb', 4)); res.fur.forEach(l => line(l.seg, res.two ? '#64748b' : '#0d9488', res.two ? 2 : 3));
+    // C-channel angle on the walls
+    if (res.cch) { ctx.save(); ctx.beginPath(); G.offsetPoly(room.corners, -6).forEach((p, i) => { const [x, y] = V.X(p); i ? ctx.lineTo(x, y) : ctx.moveTo(x, y); }); ctx.closePath(); ctx.strokeStyle = '#7c3aed'; ctx.lineWidth = 3 * fs; ctx.setLineDash([10 * fs, 4 * fs]); ctx.stroke(); ctx.restore(); }
+    // a line longer than one bar: whole bars, then the added piece in orange with a joint mark
+    const spliced = (l, col, lw) => {
+      const [a, b] = l.seg, L = l.len || 1, bar = l.bar || res.o.bar, at = k => ({ x: a.x + (b.x - a.x) * k, y: a.y + (b.y - a.y) * k });
+      if (!l.full || l.rem <= 1) { line(l.seg, col, lw); return; }
+      for (let i = 0; i < l.full; i++) line([at(i * bar / L), at(Math.min(1, (i + 1) * bar / L))], col, lw);
+      line([at(l.full * bar / L), b], '#f97316', lw + 1);
+      for (let i = 1; i <= l.full; i++) { const [x, y] = V.X(at(Math.min(1, i * bar / L))); ctx.beginPath(); ctx.arc(x, y, 3.5 * fs, 0, 7); ctx.fillStyle = '#111827'; ctx.fill(); }
+    };
+    res.mains.forEach(l => spliced(l, '#2563eb', 4)); res.fur.forEach(l => spliced(l, res.two ? '#64748b' : '#0d9488', res.two ? 2 : 3));
     res.hangPts.forEach(p => { const [x, y] = V.X(p); ctx.beginPath(); ctx.arc(x, y, 4.5 * fs, 0, 7); ctx.fillStyle = '#dc2626'; ctx.fill(); });
     res.fur.forEach((l, k) => label(l, res.two ? '#334155' : '#0f766e', k)); res.mains.forEach((l, k) => label(l, '#1d4ed8', k));
   }

@@ -192,6 +192,49 @@
   }
 
   // =====================================================================
+  // 📁 where project files are saved — a folder the user picks (any folder on the phone, SD card, USB, Drive; any folder on the PC)
+  const SP = () => Object.assign({ mode: 'none', auto: true, sub: 'MHM Plan' }, A().LS.get('savePath', {}) || {});
+  const saveSP = v => A().LS.set('savePath', v);
+  const spLabel = v => { v = v || SP(); return v.mode === 'tree' ? '📂 ' + (v.label || v.uri) : v.mode === 'folder' ? '🗂 ' + v.folder : v.mode === 'phone' ? '📱 ' + (v.dir === 'EXTERNAL_STORAGE' ? 'Download' : 'Documents') + '/' + v.sub : ''; };
+  const safeName = n => String(n || 'project').replace(/[\\/:*?"<>|]+/g, '-').trim().slice(0, 80) || 'project';
+  async function writeToSavePath(name, data, mime, v) {
+    v = v || SP(); const isB = data instanceof Blob;
+    if (v.mode === 'tree') { const F = cap() && cap().Folder; if (!F) throw new Error('Folder plugin'); const arg = { uri: v.uri, name, mime: mime || 'application/json' }; if (isB) arg.base64 = await b64(data); else arg.text = data; await F.write(arg); return spLabel(v) + '/' + name; }
+    if (v.mode === 'folder') { if (isB) throw new Error('binary'); const r = await root.mhmDesktop.writeFile(v.folder, name, data); if (!r.ok) throw new Error(r.error); return r.path; }
+    if (v.mode === 'phone') { const FS = cap() && cap().Filesystem; await FS.writeFile(Object.assign({ path: v.sub + '/' + name, directory: v.dir || 'DOCUMENTS', recursive: true }, isB ? { data: await b64(data) } : { data, encoding: 'utf8' })); return spLabel(v) + '/' + name; }
+    throw new Error(t('spNone'));
+  }
+  const b64 = blob => new Promise((res, rej) => { const fr = new FileReader(); fr.onload = () => res(String(fr.result).split(',')[1]); fr.onerror = rej; fr.readAsDataURL(blob); });
+  async function saveProjectTo(p, quiet) {
+    try { const where = await writeToSavePath(safeName(p.name) + '.mhmplan.json', JSON.stringify(p)); if (!quiet) A().toast('✓ ' + t('savedTo') + ': ' + where, 4000); const v = SP(); v.last = Date.now(); v.err = ''; saveSP(v); return true; }
+    catch (e) { const v = SP(); v.err = String(e.message || e); saveSP(v); if (!quiet) A().toast('✕ ' + v.err, 5000); return false; }
+  }
+  let spT = 0;
+  root.addEventListener('mhm:saved', () => { const v = SP(); if (v.mode === 'none' || !v.auto) return; clearTimeout(spT); spT = setTimeout(() => { const C = A(); if (C.P) saveProjectTo(C.P, true); }, 4000); });
+  function savePathSheet() {
+    const C = A(), v = SP(), canTree = native() && cap() && cap().Folder, canDesk = !!root.mhmDesktop;
+    C.sheet('📁 ' + t('spT'), `<p class="muted small">${t('spIntro')}</p>
+      <div class="box"><p><b>${t('spCurrent')}:</b> ${v.mode === 'none' ? t('spNone') : esc(spLabel(v))}${v.last ? `<br><small class="muted">${t('syncLast')}: ${new Date(v.last).toLocaleString()}</small>` : ''}${v.err ? `<br><small class="bad">${esc(v.err)}</small>` : ''}</p>
+        ${v.mode !== 'none' ? `<label class="sw"><input type="checkbox" id="spAuto" ${v.auto ? 'checked' : ''}><span><b>${t('spAuto')}</b><br><small class="muted">${t('spAutoHint')}</small></span></label>
+        <div class="row"><button class="btn pri" id="spNow">💾 ${t('spSaveNow')}</button><button class="btn" id="spAll">📦 ${t('spSaveAll')}</button><span class="grow"></span><button class="btn danger" id="spOff">✕ ${t('spStop')}</button></div>` : ''}</div>
+      <div class="dest-grid">
+        ${canTree ? `<button class="dest" id="spTree"><span>📂</span><b>${t('spPickAny')}</b><small>${t('spPickAnyHint')}</small></button>` : ''}
+        ${canDesk ? `<button class="dest" id="spDesk"><span>🗂</span><b>${t('chooseFolder')}</b><small>${t('bkFolderHint')}</small></button>` : ''}
+        ${native() ? `<button class="dest" id="spDocs"><span>📱</span><b>Documents/MHM Plan</b><small>${t('bkDocs')}</small></button>` : ''}
+        ${!canTree && !canDesk && !native() ? `<p class="muted">${t('spWebNote')}</p>` : ''}
+      </div>`, (b, close) => {
+      const set = nv => { saveSP(Object.assign({ auto: true, sub: 'MHM Plan' }, nv)); close(); saveProjectTo(C.P, false).then(() => savePathSheet()); };
+      const tr = $('#spTree', b); if (tr) tr.onclick = async () => { try { const r = await cap().Folder.pick(); set({ mode: 'tree', uri: r.uri, label: r.name || r.path }); } catch (e) { if (!/cancel/i.test(String(e.message || e))) C.toast(String(e.message || e)); } };
+      const dk = $('#spDesk', b); if (dk) dk.onclick = async () => { const d = await root.mhmDesktop.chooseFolder(); if (d) set({ mode: 'folder', folder: d }); };
+      const dc = $('#spDocs', b); if (dc) dc.onclick = () => set({ mode: 'phone', dir: 'DOCUMENTS', sub: 'MHM Plan' });
+      const au = $('#spAuto', b); if (au) au.onchange = () => { const x = SP(); x.auto = au.checked; saveSP(x); };
+      const nw = $('#spNow', b); if (nw) nw.onclick = () => saveProjectTo(C.P, false);
+      const al = $('#spAll', b); if (al) al.onclick = async () => { let n = 0; for (const it of C.index) { const p = it.id === C.P.id ? C.P : C.LS.get('p.' + it.id, null); if (p && await saveProjectTo(p, true)) n++; } C.toast('✓ ' + n + ' ' + t('projects') + ' → ' + spLabel(), 4000); };
+      const of = $('#spOff', b); if (of) of.onclick = () => { saveSP({ mode: 'none' }); close(); C.toast('✓'); };
+    }, { wide: true });
+  }
+
+  // =====================================================================
   // 🤖 AI room pack: everything an AI needs to understand the room (plan image + exact measurements)
   function roomSpec(r) {
     const W = G().walls(r), C = A();
@@ -227,47 +270,98 @@
     ctx.fillStyle = '#0f766e'; ctx.font = 'bold 26px system-ui, Tahoma, sans-serif'; ctx.textAlign = 'left'; ctx.textBaseline = 'top';
     ctx.fillText('MHM Plan · cm', 16, 12); return c;
   }
-  async function packFile(scope, fmtK, r) {
-    const C = A(), P = C.P, rooms = scope === 'house' ? P.rooms : [r], spec = houseSpec(rooms), prompt = promptText(spec, scope);
+  // what goes into the AI file (the user picks)
+  const PACK_DEF = { furn: true, openings: true, ceiling: true, finishes: true, prompt: true };
+  const packOpt = () => Object.assign({}, PACK_DEF, A().LS.get('aiPackOpt', {}) || {});
+  function filtered(rooms, o) {
+    const C = A();
+    return rooms.map(r => { const x = C.clone(r);
+      if (!o.furn) x.furniture = [];
+      if (!o.openings) x.openings = [];
+      if (!o.ceiling) { x.ceiling = Object.assign({}, x.ceiling, { design: 'none' }); x.ceilItems = []; x.lights = Object.assign({}, x.lights, { spots: Object.assign({}, x.lights && x.lights.spots, { on: false }), strip: Object.assign({}, x.lights && x.lights.strip, { on: false }) }); }
+      if (!o.finishes) { delete x.wallColor; delete x.floor; }
+      return x; });
+  }
+  function fullPrompt(spec, scope, o) {
+    let p = promptText(spec, scope);
+    if (!o.prompt) p = p.replace(/\n## (المطلوب|Task)[\s\S]*$/, '');
+    if (!o.furn) p += root.I18n.lang === 'ar' ? '\n\n(المكان فارغ من الأثاث.)' : '\n\n(The space is empty — no furniture yet.)';
+    return p;
+  }
+  // build one file of the pack → { blob, name, mime }
+  async function packBlob(scope, fmtK, r, o) {
+    const C = A(), P = C.P, rooms = filtered(scope === 'house' ? P.rooms : [r], o), spec = houseSpec(rooms);
+    if (!o.ceiling) spec.rooms.forEach(x => { delete x.ceilingDesign; });
+    const PT = () => fullPrompt(spec, scope, o);
     const base = (scope === 'house' ? P.name : r.name) + ' - AI', rtl = root.I18n.lang === 'ar';
-    if (fmtK === 'json') return C.saveOrShare(new Blob([JSON.stringify(Object.assign({ instructions: prompt }, spec), null, 1)], { type: 'application/json' }), base + '.json', 'application/json');
-    if (fmtK === 'md') return C.saveOrShare(new Blob([prompt + '\n\n```json\n' + JSON.stringify(spec) + '\n```\n'], { type: 'text/markdown' }), base + '.md', 'text/markdown');
-    if (fmtK === 'copy') { try { await navigator.clipboard.writeText(prompt); C.toast('✓ ' + t('copied')); } catch (e) { C.toast('✕'); } return; }
-    const plan = planWithDims(rooms, 2000, 1500);
+    if (fmtK === 'json') return { blob: new Blob([JSON.stringify(Object.assign({ instructions: PT() }, spec), null, 1)], { type: 'application/json' }), name: base + '.json', mime: 'application/json' };
+    if (fmtK === 'md') return { blob: new Blob([PT() + '\n\n```json\n' + JSON.stringify(spec) + '\n```\n'], { type: 'text/markdown' }), name: base + '.md', mime: 'text/markdown' };
     if (fmtK === 'png') {
-      // plan + measurement sheet in one tall picture
-      const lines = prompt.split('\n'), H = 1500 + 40 + lines.length * 34, c = document.createElement('canvas'); c.width = 2000; c.height = H; const x = c.getContext('2d');
-      x.fillStyle = '#fff'; x.fillRect(0, 0, 2000, H); x.drawImage(plan, 0, 0); x.fillStyle = '#0f172a'; x.font = '24px system-ui, Tahoma, sans-serif'; x.direction = rtl ? 'rtl' : 'ltr'; x.textAlign = rtl ? 'right' : 'left'; x.textBaseline = 'top';
+      const plan = planWithDims(rooms, 2000, 1500), lines = PT().split('\n'), H = 1500 + 40 + lines.length * 34, c = document.createElement('canvas'); c.width = 2000; c.height = H; const x = c.getContext('2d');
+      x.fillStyle = '#fff'; x.fillRect(0, 0, 2000, H); x.drawImage(plan, 0, 0); x.fillStyle = '#0f172a'; x.direction = rtl ? 'rtl' : 'ltr'; x.textAlign = rtl ? 'right' : 'left'; x.textBaseline = 'top';
       lines.forEach((ln, i) => { x.font = (ln.startsWith('#') ? 'bold 28px ' : '24px ') + 'system-ui, Tahoma, sans-serif'; x.fillText(ln.replace(/^#+\s*/, ''), rtl ? 1970 : 30, 1530 + i * 34, 1940); });
-      return new Promise(res => c.toBlob(bl => { C.saveOrShare(bl, base + '.png', 'image/png'); res(); }, 'image/png'));
+      const blob = await new Promise(res => c.toBlob(res, 'image/png')); return { blob, name: base + '.png', mime: 'image/png' };
     }
     const doc = new root.Report.Doc(rtl, base, 'MHM Plan');
     doc.heading('🤖 ' + (scope === 'house' ? P.name : r.name), 1);
     doc.image(planWithDims(rooms, 1100, 820), 1100, 820);
-    for (const s of spec.rooms) {
-      doc.heading(s.name + ' — ' + s.floorArea_m2 + ' m² · H ' + s.height_cm, 2);
-      doc.table([{ label: t('wall'), w: 1 }, { label: t('length') + ' (cm)', w: 1, num: 1 }], s.walls.map(w => [w.code, w.length_cm]));
-      if (s.openings.length) doc.table([{ label: t('item'), w: 1.2 }, { label: t('wall'), w: 0.8, num: 1 }, { label: t('fromRight'), w: 1, num: 1 }, { label: 'W×H', w: 1, num: 1 }, { label: t('sillH'), w: 1, num: 1 }], s.openings.map(o => [t(o.kind), o.wall, o.fromWallStart_cm, o.width_cm + '×' + o.height_cm, o.sill_cm]));
-      if (s.furniture.length) doc.table([{ label: t('item'), w: 2 }, { label: 'W×D×H', w: 1.4, num: 1 }, { label: 'x , y', w: 1.2, num: 1 }, { label: '°', w: 0.6, num: 1 }], s.furniture.map(f => [f.name, f.w_cm + '×' + f.d_cm + '×' + f.h_cm, f.x_cm + ' , ' + f.y_cm, f.rotation_deg]));
+    for (const sp of spec.rooms) {
+      doc.heading(sp.name + ' — ' + sp.floorArea_m2 + ' m² · H ' + sp.height_cm, 2);
+      doc.table([{ label: t('wall'), w: 1 }, { label: t('length') + ' (cm)', w: 1, num: 1 }], sp.walls.map(w => [w.code, w.length_cm]));
+      if (sp.openings.length) doc.table([{ label: t('item'), w: 1.2 }, { label: t('wall'), w: 0.8, num: 1 }, { label: t('fromRight'), w: 1, num: 1 }, { label: 'W×H', w: 1, num: 1 }, { label: t('sillH'), w: 1, num: 1 }], sp.openings.map(q => [t(q.kind), q.wall, q.fromWallStart_cm, q.width_cm + '×' + q.height_cm, q.sill_cm]));
+      if (sp.furniture.length) doc.table([{ label: t('item'), w: 2 }, { label: 'W×D×H', w: 1.4, num: 1 }, { label: 'x , y', w: 1.2, num: 1 }, { label: '°', w: 0.6, num: 1 }], sp.furniture.map(f => [f.name, f.w_cm + '×' + f.d_cm + '×' + f.h_cm, f.x_cm + ' , ' + f.y_cm, f.rotation_deg]));
     }
-    doc.newPage(); doc.heading('📝 ' + t('aiPrompt'), 2); prompt.split('\n').forEach(ln => doc.text(ln, { size: 18 }));
+    { doc.newPage(); doc.heading('📝 ' + t(o.prompt ? 'aiPrompt' : 'measurementsT'), 2); PT().split('\n').forEach(ln => doc.text(ln, { size: 18 })); }
     doc.finish(t);
     const blob = root.Report.output(doc, fmtK === 'html' ? 'html' : 'pdf', base, rtl);
-    return C.saveOrShare(blob, base + (fmtK === 'html' ? '.html' : '.pdf'), fmtK === 'html' ? 'text/html' : 'application/pdf');
+    return { blob, name: base + (fmtK === 'html' ? '.html' : '.pdf'), mime: fmtK === 'html' ? 'text/html' : 'application/pdf' };
+  }
+  async function packFile(scope, fmtK, r) {
+    const C = A(), o = packOpt();
+    if (fmtK === 'copy') { const spec = houseSpec(filtered(scope === 'house' ? C.P.rooms : [r], o)); try { await navigator.clipboard.writeText(fullPrompt(spec, scope, o)); C.toast('✓ ' + t('copied')); } catch (e) { C.toast('✕'); } return; }
+    if (fmtK === 'zip') {
+      const files = []; for (const k of ['png', 'pdf', 'json']) { const f = await packBlob(scope, k, r, o); files.push({ name: f.name, data: new Uint8Array(await f.blob.arrayBuffer()) }); }
+      const base = (scope === 'house' ? C.P.name : r.name) + ' - AI';
+      files.push({ name: (root.I18n.lang === 'ar' ? 'اقرأني' : 'README') + '.txt', data: new TextEncoder().encode(t('zipReadme')) });
+      return C.saveOrShare(zip(files), base + '.zip', 'application/zip');
+    }
+    const f = await packBlob(scope, fmtK, r, o); return C.saveOrShare(f.blob, f.name, f.mime);
+  }
+  // tiny ZIP writer (stored, no compression) — enough for a few files
+  const CRC = (() => { const tb = new Uint32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; tb[n] = c >>> 0; } return d => { let c = 0xFFFFFFFF; for (let i = 0; i < d.length; i++) c = tb[(c ^ d[i]) & 255] ^ (c >>> 8); return (c ^ 0xFFFFFFFF) >>> 0; }; })();
+  function zip(files) {
+    const enc = new TextEncoder(), parts = [], cen = []; let off = 0;
+    const now = new Date(), dt = ((now.getHours() << 11) | (now.getMinutes() << 5) | (now.getSeconds() >> 1)) & 0xFFFF, dd = (((now.getFullYear() - 1980) << 9) | ((now.getMonth() + 1) << 5) | now.getDate()) & 0xFFFF;
+    for (const f of files) {
+      const nm = enc.encode(f.name), crc = CRC(f.data), sz = f.data.length, h = new DataView(new ArrayBuffer(30));
+      h.setUint32(0, 0x04034b50, true); h.setUint16(4, 20, true); h.setUint16(6, 0x0800, true); h.setUint16(8, 0, true); h.setUint16(10, dt, true); h.setUint16(12, dd, true);
+      h.setUint32(14, crc, true); h.setUint32(18, sz, true); h.setUint32(22, sz, true); h.setUint16(26, nm.length, true); h.setUint16(28, 0, true);
+      parts.push(new Uint8Array(h.buffer), nm, f.data);
+      const c = new DataView(new ArrayBuffer(46)); c.setUint32(0, 0x02014b50, true); c.setUint16(4, 20, true); c.setUint16(6, 20, true); c.setUint16(8, 0x0800, true); c.setUint16(10, 0, true); c.setUint16(12, dt, true); c.setUint16(14, dd, true);
+      c.setUint32(16, crc, true); c.setUint32(20, sz, true); c.setUint32(24, sz, true); c.setUint16(28, nm.length, true); c.setUint32(42, off, true);
+      cen.push(new Uint8Array(c.buffer), nm); off += 30 + nm.length + sz;
+    }
+    const cl = cen.reduce((a, x) => a + x.length, 0), e = new DataView(new ArrayBuffer(22));
+    e.setUint32(0, 0x06054b50, true); e.setUint16(8, files.length, true); e.setUint16(10, files.length, true); e.setUint32(12, cl, true); e.setUint32(16, off, true);
+    return new Blob(parts.concat(cen, [new Uint8Array(e.buffer)]), { type: 'application/zip' });
   }
   function aiPackSheet(r) {
-    const C = A(); let scope = r ? 'room' : 'house';
+    const C = A(); let scope = r ? 'room' : 'house'; const o = packOpt();
+    const opt = (k, icon) => `<label class="optchip"><input type="checkbox" data-po2="${k}" ${o[k] ? 'checked' : ''}><span>${icon} ${t('pk_' + k)}</span></label>`;
     C.sheet('🤖 ' + t('aiPackT'), `<p class="muted small">${t('aiPackIntro')}</p>
       <div class="seg">${r ? `<button data-sc="room" class="on">🚪 ${esc(r.name)}</button>` : ''}<button data-sc="house" class="${r ? '' : 'on'}">🏠 ${t('wholeHouse')}</button></div>
+      <h4>☑ ${t('pkInclude')}</h4><div class="optchips"><label class="optchip fixed"><input type="checkbox" checked disabled><span>📐 ${t('pk_dims')}</span></label>${opt('openings', '🚪')}${opt('furn', '🛋')}${opt('ceiling', '💡')}${opt('finishes', '🎨')}${opt('prompt', '📝')}</div>
+      <button class="dest best" data-pk="zip"><span>📦</span><div><b>${t('pkZip')}</b><small>${t('pkZipSub')}</small></div><em>⭐ ${t('recommended')}</em></button>
       <div class="dest-grid">
         <button class="dest" data-pk="png"><span>🖼</span><b>${t('fmtImage')}</b><small>PNG · ${t('planPlusDims')}</small></button>
         <button class="dest" data-pk="pdf"><span>📄</span><b>PDF</b><small>${t('planPlusTables')}</small></button>
-        <button class="dest" data-pk="html"><span>🌐</span><b>HTML</b><small>${t('openAnywhere')}</small></button>
         <button class="dest" data-pk="json"><span>{ }</span><b>JSON</b><small>${t('forAIexact')}</small></button>
+        <button class="dest" data-pk="html"><span>🌐</span><b>HTML</b><small>${t('openAnywhere')}</small></button>
         <button class="dest" data-pk="md"><span>📝</span><b>Markdown</b><small>${t('textPrompt')}</small></button>
         <button class="dest" data-pk="copy"><span>⧉</span><b>${t('copyPrompt')}</b><small>ChatGPT · Claude · Gemini</small></button>
-      </div><p class="muted small">${t('aiPackTip')}</p>`, (b) => {
+      </div><p class="tipbox">💡 ${t('aiPackTip')}</p>`, (b) => {
       $$('[data-sc]', b).forEach(x => x.onclick = () => { scope = x.dataset.sc; $$('[data-sc]', b).forEach(y => y.classList.toggle('on', y === x)); });
+      $$('[data-po2]', b).forEach(x => x.onchange = () => { const v = packOpt(); v[x.dataset.po2] = x.checked; C.LS.set('aiPackOpt', v); });
       $$('[data-pk]', b).forEach(x => x.onclick = async () => { x.disabled = true; try { await packFile(scope, x.dataset.pk, r); } catch (e) { C.toast('✕ ' + (e.message || e)); } x.disabled = false; });
     }, { wide: true });
   }
@@ -442,6 +536,7 @@ Return ONLY JSON:
     const C = A(), r = C.roomView && C.room(C.roomView);
     switch (act) {
       case 'syncSheet': syncSheet(); break;
+      case 'savePath': savePathSheet(); break;
       case 'aiPack': aiPackSheet(r || null); break;
       case 'aiPackHouse': aiPackSheet(null); break;
       case 'aiFurnish': if (r) furnishSheet(r); break;
@@ -454,5 +549,5 @@ Return ONLY JSON:
   let pend = 0;
   const watch = () => { const el = document.getElementById('page-rooms'); if (el) new MutationObserver(() => { cancelAnimationFrame(pend); pend = requestAnimationFrame(() => { try { after(); } catch (e) { console.error(e); } }); }).observe(el, { childList: true, subtree: true }); setTimeout(after, 500); };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', watch); else watch();
-  root.V32 = { action, after, syncAll, syncSheet, aiPackSheet, furnishSheet, materialsSheet, scanFurnSheet, roomSpec, promptText, hashOf, placeItems };
+  root.V32 = { savePathSheet, writeToSavePath, spLabel: () => (SP().mode === 'none' ? '' : spLabel()), zip, packBlob, action, after, syncAll, syncSheet, aiPackSheet, furnishSheet, materialsSheet, scanFurnSheet, roomSpec, promptText, hashOf, placeItems };
 })(window);

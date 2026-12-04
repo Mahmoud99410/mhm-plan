@@ -344,26 +344,23 @@
   const PRO_DEF = { L: 240, W: 120, dir: 0, stagger: true, waste: 5, system: 'omega', mainGap: 120, furGap: 40, hangGap: 120, bar: 300, screwsPerBoard: 25 };
   // exact gypsum take-off: board plan + omega frame per room, C-channel for hangers and wall angle, track for curves
   function detailedGypsum(project, calc, lines, indoor, mp) {
-    const g = calc.gypsum, P = Pro(), C = Cl(), byType = {}; let omegaLines = [], cchPieces = [], wallLens = [], track = 0, hangers = 0, boardsTot = 0, steps = 0;
+    const g = calc.gypsum, P = Pro(), byType = {}; let omegaLines = [], cchBars = 0, trackBars = 0, track = 0, hangers = 0, boardsTot = 0, wallLen = 0, hangNote = {};
     for (const r of indoor) {
       const s = sel(calc, 'gypsum', r); if (!s.on || !s.ceiling) continue;
-      const o = Object.assign({}, PRO_DEF, r.pro || {}, { bar: g.omega.bar || (r.pro && r.pro.bar) || 300 });
+      const o = Object.assign({}, PRO_DEF, r.pro || {}, { bar: g.omega.bar || (r.pro && r.pro.bar) || 300, cchBar: g.cch.bar || 300, trackBar: g.track.bar || 300 }); if (!(r.pro && r.pro.hangL) && g.cch.cut && !(r.ceiling && r.ceiling.hung && r.ceiling.hung.on)) o.hangL = g.cch.cut;
       const b = P.boards(r, o), m = P.metal(r, Object.assign({}, o, { boards: b.total }));
       const type = (r.pro && r.pro.boardType) || (['bath', 'kitchen'].includes(r.type) ? 'moisture' : g.boardType || 'regular');
       byType[type] = (byType[type] || 0) + b.total * (g.layers || 1); boardsTot += b.total * (g.layers || 1);
       omegaLines = omegaLines.concat(m.fur.map(l => l.len)).concat(m.mains.map(l => l.len));
-      hangers += m.hangPts.length; const cutL = r.ceiling && r.ceiling.hung && r.ceiling.hung.on ? r.ceiling.hung.gap + 10 : (g.cch.cut || 40); for (let i = 0; i < m.hangPts.length; i++) cchPieces.push(cutL);
-      G.walls(r).forEach(w => wallLens.push(w.length));
-      try { const ds = C.design(r); for (const sl of ds.slabs) { const rings = sl.attached && !sl.beam ? sl.holes : [sl.outer]; for (const h of rings) { steps += G.perimeter(h); if (h.length > 8) track += G.perimeter(h); } } } catch (e) { /* */ }
+      hangers += m.cch.hangers; cchBars += m.cch.total; wallLen += m.cch.perim; trackBars += m.track.bars; track += m.track.len; hangNote[m.cch.hangL] = (hangNote[m.cch.hangL] || 0) + m.cch.hangers;
     }
     if (!boardsTot) return;
     for (const k of ['regular', 'moisture', 'fire']) if (byType[k]) lines.push(line('gypsum', 'gypsumBoards_' + k, byType[k], 'pc', mp((g.boardTypes[k] || {}).price || g.price), { note: G.fmtNum(g.boardL) + '×' + G.fmtNum(g.boardW) }));
     const om = P.packBars(omegaLines, g.omega.bar || 300);
     lines.push(line('gypsum', 'omegaBars', om.bars, 'bar', mp(g.omega.prices[g.omega.type] || 0), { note: String(g.omega.type).replace('t0', '0.') + ' mm · ' + (g.omega.bar || 300) + ' cm' }));
-    const cc = P.packBars(wallLens.concat(steps ? [steps] : []).concat(cchPieces), g.cch.bar || 300);
-    lines.push(line('gypsum', 'cchBars', cc.bars, 'bar', mp(g.cch.price), { note: (g.cch.bar || 300) + ' cm · ⟂ ' + hangers }));
-    if (track) lines.push(line('gypsum', 'trackBars', Math.ceil(track * 1.05 / (g.track.bar || 300)), 'bar', mp(g.track.price), { note: G.fmtNum(track / 100, 1) + ' m' }));
-    const st = g.screwTypes, gS = boardsTot * 25, mS = hangers * 2 + Math.ceil(omegaLines.reduce((a, x) => a + x, 0) / 60), aS = hangers + Math.ceil(wallLens.reduce((a, x) => a + x, 0) / 50);
+    lines.push(line('gypsum', 'cchBars', cchBars, 'bar', mp(g.cch.price), { note: (g.cch.bar || 300) + ' cm · ⟂ ' + Object.keys(hangNote).map(k => hangNote[k] + '×' + k).join(' + ') + ' · ▭ ' + G.fmtNum(wallLen / 100, 1) + ' m' }));
+    if (track) lines.push(line('gypsum', 'trackBars', trackBars, 'bar', mp(g.track.price), { note: G.fmtNum(track / 100, 1) + ' m' }));
+    const st = g.screwTypes, gS = boardsTot * 25, mS = hangers * 2 + Math.ceil(omegaLines.reduce((a, x) => a + x, 0) / 60), aS = hangers + Math.ceil(wallLen / 50);
     lines.push(line('gypsum', 'screwsGypsum', ceil(gS / (st.gypsum.per || 1000)), 'box', mp(st.gypsum.price), { note: gS + ' pc' }));
     lines.push(line('gypsum', 'screwsMetal', ceil(mS / (st.metal.per || 1000)), 'box', mp(st.metal.price), { note: mS + ' pc' }));
     lines.push(line('gypsum', 'anchors', ceil(aS / (st.anchor.per || 100)), 'box', mp(st.anchor.price), { note: aS + ' pc' }));

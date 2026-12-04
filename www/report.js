@@ -211,7 +211,11 @@
       doc.newPage(); doc.heading('🔩 ' + t('tt_metal') + ' — ' + r.name, 2);
       doc.image(cv((c, w, h) => Pro.drawMetal(c, w, h, r, m, 1.5)), 1100, 820);
       doc.text(t(m.two ? 'metalLegend2' : 'metalLegend1'), { size: 17, color: '#475569' });
-      doc.table([{ label: t('item'), w: 3 }, { label: t('length'), w: 1.6, num: 1 }, { label: t('qty'), w: 1.6, num: 1 }], m.lines.map(l => [t(l.key) + (l.gap ? ' (' + l.gap + ' cm)' : ''), l.len != null ? G.fmtNum(l.len / 100, 1) + ' m' : '', l.bars != null ? l.bars + ' ' + t('barsW') + ' × ' + m.o.bar : String(l.count)]), { size: 18 });
+      doc.table([{ label: t('item'), w: 3 }, { label: t('length'), w: 1.6, num: 1 }, { label: t('qty'), w: 1.6, num: 1 }], m.lines.map(l => [t(l.key) + (l.gap ? ' (' + l.gap + ' cm)' : ''), l.len != null ? G.fmtNum(l.len / 100, 1) + ' m' : '', l.bars != null ? l.bars + ' ' + t('barsW') + ' × ' + (/^mtCch/.test(l.key) ? m.cch.bar : l.key === 'mtTrack' ? m.track.bar : m.o.bar) : String(l.count)]), { size: 18 });
+      doc.heading('🔩 ' + t('cchCutT'), 3);
+      doc.text(t('cchFromBar').replace('{bar}', G.fmtNum(m.cch.bar, 0)).replace('{n}', m.cch.perBar).replace('{l}', G.fmtNum(m.cch.hangL, 0)) + ' — ' + m.cch.hangers + ' ' + t('mtHangers') + ' → ' + m.cch.hBars + ' ' + t('barsW'), { size: 18 });
+      doc.table([{ label: t('wall'), w: 1 }, { label: t('length'), w: 1.4, num: 1 }, { label: t('details'), w: 3, num: 1 }], m.cch.walls.map(w => [w.code, G.fmtNum(w.len, 0) + ' cm', (w.full ? w.full + ' × ' + m.cch.bar : '') + (w.rem > 1 ? (w.full ? ' + ' : '') + G.fmtNum(w.rem, 0) : '')]), { size: 18 });
+      doc.text(t('cchTotal') + ': ' + m.cch.total + ' ' + t('barsW') + ' (' + m.cch.hBars + ' + ' + m.cch.wallBars + ')', { size: 19, bold: true });
       doc.heading('✂ ' + t('cutPlan') + ' — ' + t('mtOmega'), 3);
       doc.table([{ label: '#', w: 0.8, num: 1 }, { label: t('length'), w: 1.6, num: 1 }, { label: t('details'), w: 4.5, num: 1 }], m.fur.map((l, i) => [String(i + 1), G.fmtNum(l.len, 0) + ' cm', (l.full ? l.full + ' × ' + m.o.bar : '') + (l.rem > 1 ? (l.full ? ' + ' : '') + G.fmtNum(l.rem, 0) + ' ← ' + t('offcutBar') + l.bin : '')]), { size: 16 });
     }

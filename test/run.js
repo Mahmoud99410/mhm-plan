@@ -105,7 +105,7 @@ console.log('carpentry tests passed');
   const b = Pro.boards(r, { L: 240, W: 120, stagger: false, waste: 0 });
   eq(b.full, 6, 'boards: 480x360 = 6 full boards'); eq(b.pieces.length, 6, 'no cuts'); eq(b.total, 6, 'sheets');
   const b2 = Pro.boards(r, { L: 240, W: 120, stagger: true, waste: 0 }); assert.ok(b2.total >= 6 && b2.total <= 8, 'staggered sheets');
-  const m = Pro.metal(r, { boards: 6 }); assert.ok(m.lines.find(l => l.key === 'mtAngle').len === 1680, 'wall angle = perimeter');
+  const m = Pro.metal(r, { boards: 6 }); assert.ok(m.lines.find(l => l.key === 'mtCchWall').len === 1680, 'wall angle = perimeter');
   r.lights.spots.on = true; r.lights.spots.count = 6; const e = Pro.electric(r); eq(e.circuits[0].items, 6, 'one spot circuit'); eq(e.watts, 42, '6 x 7W');
   console.log('site tools tests passed');
 }
@@ -142,4 +142,16 @@ console.log('carpentry tests passed');
   const best = Pro.optimizeBoards(rm, { L: 240, W: 120, fewJoints: true })[0];
   assert.ok(best.seam <= a.seamLen + 0.5, 'suggestion has the shortest joints');
   console.log('fewest joints passed', a.total, '→', b.total, 'boards, joints', (a.seamLen / 100).toFixed(1), '→', (best.seam / 100).toFixed(1), 'm');
+}
+
+// ---- C-channel hangers + perimeter ----
+{
+  const Pro = require('../www/pro.js');
+  const rm = { corners: G.rectCorners(500, 400), labels: ['A', 'B', 'C', 'D'], height: 300, ceiling: { design: 'none', hung: { on: true, gap: 30 } }, ceilItems: [], openings: [] };
+  const m = Pro.metal(rm, { cchBar: 300, hangGap: 120 });
+  eq(m.cch.hangL, 40, 'hanger = drop + 10'); eq(m.cch.perBar, 7, '7 hangers from one 300 bar'); eq(m.cch.hBars, Math.ceil(m.cch.hangers / 7), 'hanger bars');
+  eq(m.cch.wallBars, 6, 'perimeter 1800 → 6 bars');
+  const near = Pro.metal(rm, { hangNearWall: true }), far = Pro.metal(rm, { hangNearWall: false });
+  assert.ok(far.cch.hangers < near.cch.hangers, 'no hanger near the wall → fewer hangers');
+  console.log('C-channel passed', near.cch.hangers, '→', far.cch.hangers, 'hangers');
 }

@@ -2203,6 +2203,7 @@
           <button class="dest" id="bkSave"><span>📱</span><b>${t('bkDocs')}</b><small>Documents/MHM Plan/Backups</small></button>
           ${isNative ? `<button class="dest" id="bkDl"><span>⬇</span><b>${t('bkDownload')}</b><small>Download/MHM Plan</small></button>` : ''}
           <button class="dest" id="bkShare"><span>☁</span><b>${t('bkCloud')}</b><small>Google Drive · pCloud · OneDrive · ${t('bkSd')}</small></button>
+          ${window.V32 && V32.spLabel() ? `<button class="dest" id="bkMy"><span>📁</span><b>${t('spMyFolder')}</b><small>${esc(V32.spLabel())}</small></button>` : ''}
           ${window.mhmDesktop ? `<button class="dest" id="bkFolder"><span>🗂</span><b>${t('bkFolder')}</b><small>${t('bkFolderHint')}</small></button>` : ''}
         </div>
         <p class="muted small">${t('backupShareHint')}</p></div>
@@ -2216,6 +2217,7 @@
       $('#bkSave', b).onclick = async () => { if (isNative && Filesystem) return writeTo('DOCUMENTS', 'MHM Plan/Backups'); let I; try { I = ids(); } catch (e) { return; } saveFile(backupBlob(I), backupName(I)); };
       const dl = $('#bkDl', b); if (dl) dl.onclick = () => writeTo('EXTERNAL_STORAGE', 'Download/MHM Plan');
       $('#bkShare', b).onclick = () => { let I; try { I = ids(); } catch (e) { return; } shareFile(backupBlob(I), backupName(I), 'application/json').catch(err => toast(String(err.message || err))); };
+      const my = $('#bkMy', b); if (my) my.onclick = async () => { let I; try { I = ids(); } catch (e) { return; } try { const w = await V32.writeToSavePath(backupName(I), JSON.stringify(makeBackup(I))); toast('✓ ' + t('backupSaved') + ': ' + w, 4500); } catch (e) { toast(t('backupFail') + ': ' + (e.message || e)); } };
       const fo = $('#bkFolder', b); if (fo) fo.onclick = async () => { let I; try { I = ids(); } catch (e) { return; } const dir = await window.mhmDesktop.chooseFolder(); if (!dir) return; const r = await window.mhmDesktop.writeFile(dir, backupName(I), JSON.stringify(makeBackup(I))); toast(r && r.ok ? '✓ ' + t('backupSaved') + ': ' + r.path : t('backupFail'), 4500); };
       const au = $('#bkAuto', b); if (au) au.onchange = () => { S.autoBackup = au.checked; LS.set('settings', S); if (au.checked) autoBackup(true); };
       $('#bkFile', b).onchange = async e => {
@@ -2258,12 +2260,12 @@
       <div class="g2">${lenField(t('winW'), S.winW, 'id="sWW"')}${lenField(t('winH'), S.winH, 'id="sWH"')}${lenField(t('winSill'), S.winSill, 'id="sWS"')}${lenField(t('doorW'), S.doorW, 'id="sDW"')}${lenField(t('doorH'), S.doorH, 'id="sDH"')}</div>
       <h4>${t('aiSection')}</h4>
       <label class="fld"><span>${t('apiKey')}</span><input id="sKey" type="password" autocomplete="off" value="${esc(S.apiKey || '')}" placeholder="sk-ant-…"></label>
-      <div class="row"><button class="btn" id="sLib">📚 ${t('library')}</button><button class="btn pri" id="sBak">🛟 ${t('backupT')}</button><button class="btn pri" data-a="syncSheet">☁ ${t('syncT')}</button><button class="btn" data-a="bizSheet">🏢 ${t('bizT')}</button><button class="btn" data-a="aiSheet">🤖 ${t('aiT')}</button><button class="btn" data-a="aiPackHouse">🧠 ${t('aiPackT')}</button></div>
+      <div class="row"><button class="btn" id="sLib">📚 ${t('library')}</button><button class="btn pri" id="sBak">🛟 ${t('backupT')}</button><button class="btn pri" data-a="syncSheet">☁ ${t('syncT')}</button><button class="btn pri" data-a="savePath">📁 ${t('spT')}</button><button class="btn" data-a="bizSheet">🏢 ${t('bizT')}</button><button class="btn" data-a="aiSheet">🤖 ${t('aiT')}</button><button class="btn" data-a="aiPackHouse">🧠 ${t('aiPackT')}</button></div>
       <h4>${t('roomTypes')}</h4>
       <div class="chips" id="sTypes">${typesHtml()}</div>
       <div class="row"><input id="sTypeIn" class="grow" placeholder="${t('typeName')}"><button class="btn" id="sTypeAdd">＋ ${t('addType')}</button></div>
       <div class="row end"><button class="btn" data-close>${t('cancel')}</button><button class="btn pri" id="sOk">${t('save')}</button></div>
-      <p class="muted center">MHM Plan v3.2.1</p>`, (b, close) => {
+      <p class="muted center">MHM Plan v3.3.0</p>`, (b, close) => {
       let col = S.colColor; const types = clone(S.types || []);
       const setCol = c => { col = c; $('#sColC', b).value = c; $$('.swatch', b).forEach(x => x.classList.toggle('on', x.dataset.c === c)); };
       $$('.swatch', b).forEach(x => x.onclick = () => setCol(x.dataset.c));
@@ -2289,7 +2291,7 @@
     const list = () => index.slice().sort((a, b) => b.updated - a.updated).map(p => `<div class="proj ${p.id === P.id ? 'cur' : ''}"><button class="pname" data-p="open" data-id="${p.id}"><b>${esc(p.name)}</b><small>${p.status ? `<span class="stag st-${p.status}">${t('st_' + p.status)}</span> ` : ''}${p.client ? esc(p.client) + ' · ' : ''}${new Date(p.updated).toLocaleString()}</small></button>
       <button class="tb" data-p="rename" data-id="${p.id}">✎</button><button class="tb" data-p="dup" data-id="${p.id}">⧉</button><button class="tb danger" data-p="del" data-id="${p.id}">🗑</button></div>`).join('');
     sheet(t('projects'), `<div class="row"><button class="btn pri" data-p="new">＋ ${t('newProject')}</button><button class="btn" data-p="export">⬇ ${t('exportJson')}</button>
-      <label class="btn">⬆ ${t('importJson')}<input type="file" accept=".json,.mhmplan,application/json" id="impF" hidden></label><button class="btn pri" id="bakB">🛟 ${t('backupT')}</button><button class="btn" data-a="syncSheet">☁ ${t('syncT')}</button></div><div id="plist">${list()}</div>`, (b, close) => {
+      <label class="btn">⬆ ${t('importJson')}<input type="file" accept=".json,.mhmplan,application/json" id="impF" hidden></label><button class="btn pri" id="bakB">🛟 ${t('backupT')}</button><button class="btn" data-a="syncSheet">☁ ${t('syncT')}</button><button class="btn" data-a="savePath">📁 ${t('spT')}</button></div><div id="plist">${list()}</div>`, (b, close) => {
       b.addEventListener('click', e => {
         const el = e.target.closest('[data-p]'); if (!el) return; const id = el.dataset.id, a = el.dataset.p;
         if (a === 'new') { ask(t('newProject'), t('project'), t('untitled'), name => { const np = newProject(name); LS.set('p.' + np.id, np); index.unshift({ id: np.id, name: np.name, updated: np.updated }); LS.set('index', index); loadProject(np.id); close(); go('plan'); }); }

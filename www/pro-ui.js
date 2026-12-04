@@ -210,7 +210,8 @@
   function toolsSheet(r, tab0) {
     let tab = tab0 || 'boards', sugB = null, sugT = null;
     r.pro = Object.assign({ L: 240, W: 120, dir: 0, stagger: true, fromEnd: false, customL: 0, waste: 5, system: 'omega', mainGap: 120, furGap: 40, hangGap: 120, bar: 300, screwsPerBoard: 25, spotW: 7, hiddenWm: 14.4, profWm: 10, driverW: 100, maxSpots: 12, tRot: 0, tOffU: 0, tOffV: 0, grout: 0.3 }, r.pro || {});
-    const o = r.pro, P = A().P, W = G().walls(r);
+    const o = r.pro, P = A().P, W = G().walls(r), gq = (P.calc && P.calc.gypsum) || {};
+    if (o.cchBar == null) o.cchBar = (gq.cch && gq.cch.bar) || 300; if (o.trackBar == null) o.trackBar = (gq.track && gq.track.bar) || 300; if (o.hangNearWall == null) o.hangNearWall = true;
     A().sheet('🛠 ' + t('siteTools') + ' — ' + r.name, '<div id="tlB"></div>', (bd) => {
       const draw = () => {
         const Pro = root.Pro, b = Pro.boards(r, o), m = Pro.metal(r, Object.assign({}, o, { boards: b.total })), e = Pro.electric(r, o);
@@ -234,14 +235,37 @@
             ${b.strips.length ? `<p class="calcinfo">${t('stripsInfo')}: ${b.strips.map(s2 => Math.round(s2.len) + '×' + Math.round(s2.h)).join(' · ')} cm</p>` : ''}`;
         }
         if (tab === 'metal') {
+          const C = m.cch, Tk = m.track, cm = v => fmt(v, 0) + ' cm', bars = n => `<b>${n}</b> ${t('barsW')}`;
+          const pieceRow = (l, i, bar) => `<tr><td>#${i + 1}</td><td class="num">${cm(l.len)}</td><td>${l.full ? `<span class="pill full">${l.full > 1 ? l.full + ' × ' : ''}${fmt(bar, 0)}</span>` : ''}${l.rem > 1 ? `${l.full ? ' + ' : ''}<span class="pill ${l.full ? 'ext' : 'cut'}">${fmt(l.rem, 0)}</span> <small class="muted">${t('fromBar')} ${t('offcutBar')}${l.bin}</small>` : ''}</td></tr>`;
           body = `<div class="seg">${['omega', 'twoLevel'].map(k => `<button data-sys="${k}" class="${o.system === k ? 'on' : ''}">${t('sys_' + k)}</button>`).join('')}</div><p class="muted small">${t('sysHint_' + o.system)}</p>
-            <div class="g2">${inp('furGap', t('omegaGap'))}${o.system === 'twoLevel' ? inp('mainGap', t('mainGap')) : ''}${inp('hangGap', t('hangGap'))}${inp('bar', t('barLen'))}${inp('screwsPerBoard', t('screwsPerBoard'))}</div>
+            <div class="mcard"><h4>📏 ${t('fullBarsT')}</h4><div class="g3x">${inp('bar', t('omegaBarL'))}${inp('cchBar', t('cchBarL'))}${inp('trackBar', t('trackBarL'))}</div></div>
+            <div class="mcard"><h4>↔ ${t('spacingsT')}</h4><div class="g2">${inp('furGap', t('omegaGap'))}${o.system === 'twoLevel' ? inp('mainGap', t('mainGap')) : ''}${inp('hangGap', t('hangGap'))}${inp('hangL', t('hangerLen') + (C.hung ? ' (' + t('autoFromDrop') + ')' : ''), 'placeholder="' + fmt(C.hangL, 0) + '"')}${inp('screwsPerBoard', t('screwsPerBoard'))}</div>
+              ${ck('<b>' + t('hangNearWall') + '</b>', 'data-po="hangNearWall"', o.hangNearWall !== false)}<p class="muted small">${t(o.hangNearWall !== false ? 'hangNearWallOn' : 'hangNearWallOff')}</p></div>
             ${m.warn.length ? `<div class="warnbox">⚠ ${m.warn.map(w => w.k === 'furGapBoard' ? t('wFurBoard') : t('wLimit_' + w.k) + ' (' + w.lo + '–' + w.hi + ' cm) — ' + t('usedValue') + ' ' + m.o[w.k]).join('<br>')}</div>` : ''}
-            ${r.ceiling.hung && r.ceiling.hung.on ? `<p class="calcinfo">🏗 ${t('hungGap')} ${fmt(r.ceiling.hung.gap, 0)} cm → ${t('hangerLen')} <b>${fmt(r.ceiling.hung.gap + 10, 0)} cm</b> · ${t('slabH')} ${fmt(r.slabH, 0)} → ${t('netH')} ${fmt(r.height, 0)} cm</p>` : `<p class="muted small">🏗 ${t('hungNoneHint')}</p>`}
-            <canvas id="tlC"></canvas><p class="muted small">${t(o.system === 'twoLevel' ? 'metalLegend2' : 'metalLegend1')}</p>
-            <table class="res"><tbody>${m.lines.map(l => `<tr><td>${t(l.key)}${l.n ? ' (' + l.n + ' ' + t('linesW') + ')' : ''}</td><td class="num">${l.len != null ? fmt(l.len / 100, 1) + ' m' : ''}</td><td class="num"><b>${l.bars != null ? l.bars + ' ' + t('barsW') : l.count}</b>${l.waste != null ? `<br><small class="muted">${t('offcut')} ${fmt(l.waste / 100, 1)} m</small>` : ''}</td></tr>`).join('')}</tbody></table>
-            <h4>✂ ${t('cutPlan')} — ${t('mtOmega')}</h4><table class="res"><tbody>${m.fur.map((l, i) => `<tr><td>#${i + 1}</td><td class="num">${fmt(l.len, 0)} cm</td><td class="small">${l.full ? l.full + ' × ' + m.o.bar : ''}${l.rem > 1 ? (l.full ? ' + ' : '') + fmt(l.rem, 0) + ' ← ' + t('fromBar') + ' ' + t('offcutBar') + l.bin : ''}</td></tr>`).join('')}</tbody></table>
-            ${m.bins.omega.length ? `<p class="calcinfo">${m.bins.omega.map((bn, i) => `${t('offcutBar')}${i + 1}: ${bn.items.map(x => fmt(x.r, 0)).join(' + ')} (${t('remain')} ${fmt(bn.left, 0)})`).join(' · ')}</p>` : ''}`;
+            ${C.hung ? `<p class="calcinfo">🏗 ${t('slabH')} ${cm(r.slabH)} − ${t('hungGap')} ${cm(r.ceiling.hung.gap)} = ${t('netH')} <b>${cm(r.height)}</b></p>` : `<p class="muted small">🏗 ${t('hungNoneHint')}</p>`}
+            <canvas id="tlC"></canvas>
+            <div class="legend"><span><i style="background:${m.two ? '#64748b' : '#0d9488'}"></i>${t('mtOmega')}</span>${m.two ? `<span><i style="background:#2563eb"></i>${t('mtMain')}</span>` : ''}<span><i style="background:#f97316"></i>${t('lgExt')}</span><span><i class="dotc" style="background:#111827"></i>${t('lgJoint')}</span><span><i class="dotc" style="background:#dc2626"></i>${t('mtHangers')}</span><span><i style="background:#7c3aed"></i>${t('lgCch')}</span></div>
+            <h4>🧾 ${t('orderT')}</h4>
+            <table class="res order"><thead><tr><th>${t('item')}</th><th>${t('neededLen')}</th><th>${t('fullBarsN')}</th></tr></thead><tbody>
+              ${m.two ? `<tr><td>${t('mtMain')}<br><small class="muted">${cm(m.o.bar)} · ${m.mains.length} ${t('linesW')}</small></td><td class="num">${fmt(m.mains.reduce((a, l) => a + l.len, 0) / 100, 1)} m</td><td class="num">${bars(m.lines.find(l => l.key === 'mtMain').bars)}</td></tr>` : ''}
+              <tr><td>${t('mtOmega')}<br><small class="muted">${cm(m.o.bar)} · ${m.fur.length} ${t('linesW')}</small></td><td class="num">${fmt(m.fur.reduce((a, l) => a + l.len, 0) / 100, 1)} m</td><td class="num">${bars(m.lines.find(l => l.key === 'mtOmega').bars)}</td></tr>
+              <tr><td>${t('cchForHangers')}<br><small class="muted">${C.hangers} × ${cm(C.hangL)}</small></td><td class="num">${fmt(C.hangers * C.hangL / 100, 1)} m</td><td class="num">${bars(C.hBars)}</td></tr>
+              <tr><td>${t('cchForWalls')}<br><small class="muted">${t('cchPerim')}</small></td><td class="num">${fmt(C.perim / 100, 1)} m</td><td class="num">${bars(C.wallBars)}</td></tr>
+              <tr class="sum"><td>🔩 ${t('cchTotal')}<br><small class="muted">${cm(C.bar)}</small></td><td></td><td class="num">${bars(C.total)}</td></tr>
+              ${Tk.len ? `<tr><td>${t('trackT')}<br><small class="muted">${cm(Tk.bar)} · ${Tk.n} ${t('curvesW')}</small></td><td class="num">${fmt(Tk.len / 100, 1)} m</td><td class="num">${bars(Tk.bars)}</td></tr>` : ''}
+              <tr><td>${t('mtHangers')}</td><td></td><td class="num"><b>${C.hangers}</b></td></tr>
+              ${m.lines.filter(l => ['mtScrews', 'mtAnchors', 'mtStuds'].includes(l.key) && l.count).map(l => `<tr><td>${t(l.key)}</td><td></td><td class="num"><b>${l.count}</b></td></tr>`).join('')}
+            </tbody></table>
+            <div class="mcard cch"><h4>✂ ${t('cchCutT')}</h4>
+              <div class="cutbar">${Array.from({ length: C.perBar }, () => `<span style="flex:${C.hangL}">${fmt(C.hangL, 0)}</span>`).join('')}${C.left > 0.5 ? `<span class="left" style="flex:${C.left}">${fmt(C.left, 0)}</span>` : ''}</div>
+              <p>${t('cchFromBar').replace('{bar}', fmt(C.bar, 0)).replace('{n}', C.perBar).replace('{l}', fmt(C.hangL, 0))}${C.left > 0.5 ? ' · ' + t('remain') + ' ' + cm(C.left) : ''}</p>
+              <p>⟂ ${C.hangers} ${t('mtHangers')} ÷ ${C.perBar} = <b>${C.hBars} ${t('barsW')}</b>${C.hBars && C.lastN < C.perBar ? ` <small class="muted">(${t('lastBar')}: ${C.lastN} ${t('piecesW')}, ${t('remain')} ${cm(C.lastLeft)})</small>` : ''}</p>
+              <h4>▭ ${t('cchForWalls')}</h4><table class="res"><tbody>${C.walls.map(w => `<tr><td><b>${w.code}</b></td><td class="num">${cm(w.len)}</td><td>${w.full ? `<span class="pill full">${w.full > 1 ? w.full + ' × ' : ''}${fmt(C.bar, 0)}</span>` : ''}${w.rem > 1 ? `${w.full ? ' + ' : ''}<span class="pill cut">${fmt(w.rem, 0)}</span>` : ''}</td></tr>`).join('')}${C.steps ? `<tr><td>${t('designSteps')}</td><td class="num">${cm(C.steps)}</td><td></td></tr>` : ''}</tbody></table>
+              <p class="muted small">${t('cchWallNote').replace('{n}', C.wallBars)}</p></div>
+            <details class="mcard"><summary><b>✂ ${t('cutPlan')} — ${t('mtOmega')}</b> <small class="muted">(${m.fur.filter(l => l.full && l.rem > 1).length} ${t('splicedW')})</small></summary>
+              <table class="res"><tbody>${m.fur.map((l, i) => pieceRow(l, i, m.o.bar)).join('')}</tbody></table>
+              ${m.bins.omega.length ? `<p class="calcinfo">${m.bins.omega.map((bn, i) => `${t('offcutBar')}${i + 1}: ${bn.items.map(x => fmt(x.r, 0)).join(' + ')} (${t('remain')} ${fmt(bn.left, 0)})`).join(' · ')}</p>` : ''}</details>
+            ${m.two ? `<details class="mcard"><summary><b>✂ ${t('cutPlan')} — ${t('mtMain')}</b></summary><table class="res"><tbody>${m.mains.map((l, i) => pieceRow(l, i, m.o.bar)).join('')}</tbody></table></details>` : ''}`;
         }
         if (tab === 'tiles') {
           const fl = r.floor || { L: 60, W: 60 };
@@ -261,10 +285,6 @@
             <div class="stats"><div><span>${t('totalLoad')}</span><b>${fmt(wr.load, 0)} W</b></div>${mmList.map(mm => `<div><span>${t('wireW')} ${mm} mm²</span><b>${fmt(wr.wireByMm[mm] / 100, 0)} m</b></div>`).join('')}<div><span>${t('conduitM')}</span><b>${fmt(wr.conduit / 100, 0)} m</b></div></div>
             <p class="calcinfo">${t('wireCoresHint')}</p>`;
         }
-        if (tab === 'metal') {
-          const g = (P.calc && P.calc.gypsum) || {}, cc = g.cch || { bar: 300, cut: 40 }, wl = W.map(w => w.length), pcs = m.hangPts.map(() => cc.cut || 40), pk2 = Pro.packBars(wl.concat(pcs), cc.bar || 300);
-          body += `<h4>🔩 ${t('cchT')}</h4><p class="muted small">${t('cchHint')}</p><div class="stats"><div><span>${t('cchPerim')}</span><b>${fmt(wl.reduce((a, x) => a + x, 0) / 100, 1)} m</b></div><div><span>${t('cchHangers')}</span><b>${pcs.length} × ${cc.cut || 40} cm</b></div><div><span>${t('cchBars')} (${cc.bar || 300} cm)</span><b class="ok">${pk2.bars}</b></div></div>`;
-        }
         const pk = { boards: 'tBoards', metal: 'tMetal', elec: 'tElec', tiles: 'tTiles', wire: 'tWire' }[tab];
         $('#tlB', bd).innerHTML = `<div class="seg wrapseg">${['boards', 'metal', 'tiles', 'elec', 'wire'].map(k => `<button data-tt="${k}" class="${tab === k ? 'on' : ''}">${t('tt_' + k)}</button>`).join('')}</div>${body}
           <div class="row">${ck(t('inReport'), `data-inrep="${pk}"`, P.pdf && P.pdf[pk])}<span class="grow"></span><button class="tb pri" id="tlImg">📷 ${t('saveImage')}</button></div>`;
@@ -274,7 +294,7 @@
         fn(ctx, w, h, r, res, w < 500 ? 0.8 : 1);
         $$('[data-tt]', bd).forEach(x => x.onclick = () => { tab = x.dataset.tt; draw(); });
         $$('[data-sys]', bd).forEach(x => x.onclick = () => { o.system = x.dataset.sys; save(); draw(); });
-        $$('[data-po]', bd).forEach(i => i.onchange = () => { const k = i.dataset.po; if (['size', 'dir', 'fromEnd', 'customL'].includes(k)) { o.shiftA = 0; o.shiftB = 0; } if (k === 'size') { const [L, Wd] = i.value.split('x').map(Number); o.L = L; o.W = Wd; } else if (k === 'stagger') o.stagger = i.checked; else if (k === 'fewJoints') o.fewJoints = i.checked; else if (k === 'fromEnd') o.fromEnd = i.value === '1'; else if (k === 'boardType') o.boardType = i.value; else if (k === 'customL') { o.customL = num(i.value); if (o.customL >= 60 && o.customL <= 360) o.L = o.customL; else if (o.customL) { A().toast('⚠ ' + t('customLRange')); o.customL = 0; } } else o[k] = num(i.value); save(); draw(); });
+        $$('[data-po]', bd).forEach(i => i.onchange = () => { const k = i.dataset.po; if (['size', 'dir', 'fromEnd', 'customL'].includes(k)) { o.shiftA = 0; o.shiftB = 0; } if (k === 'size') { const [L, Wd] = i.value.split('x').map(Number); o.L = L; o.W = Wd; } else if (k === 'stagger') o.stagger = i.checked; else if (k === 'fewJoints') o.fewJoints = i.checked; else if (k === 'fromEnd') o.fromEnd = i.value === '1'; else if (k === 'boardType') o.boardType = i.value; else if (k === 'customL') { o.customL = num(i.value); if (o.customL >= 60 && o.customL <= 360) o.L = o.customL; else if (o.customL) { A().toast('⚠ ' + t('customLRange')); o.customL = 0; } } else if (i.type === 'checkbox') o[k] = i.checked; else o[k] = i.value === '' ? null : num(i.value); save(); draw(); });
         $$('[data-inrep]', bd).forEach(i => i.onchange = () => { P.pdf[i.dataset.inrep] = i.checked; save(); });
         const ob = $('#optB', bd); if (ob) ob.onclick = () => { sugB = Pro.optimizeBoards(r, o); draw(); };
         const ot = $('#optT', bd); if (ot) ot.onclick = () => { const fl = r.floor || { L: 60, W: 60 }; sugT = Pro.optimizeTiles(r, { L: fl.L, W: fl.W, grout: o.grout }); draw(); };
