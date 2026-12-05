@@ -172,7 +172,7 @@
     const jointSeg = c => furAlong === 'u' ? cut(A.loc, 'u', c).map(([s, e]) => [A.toW(s, c), A.toW(e, c)]) : cut(A.loc, 'v', c).map(([s, e]) => [A.toW(c, s), A.toW(c, e)]);
     const jlo = furAlong === 'u' ? A.v0 : A.u0;
     const align = { on: o.alignJoints !== false, para, omegaW, fromWall: joints.map(j => j - jlo), bearing: omegaW / 2, joints, jointSegs: joints.map(jointSeg), maxGap: spacings.length ? Math.max(...spacings) : 0, minGap: spacings.length ? Math.min(...spacings) : 0, spacings, onOmega: joints.filter(j => fur.some(l => Math.abs(l.at - j) < 0.6)).length };
-    return { o, warn: chk.warn, two, cch, track, angleLen, align, fur: fur.map((l, i) => lab(l, pf.lines[i])), mains: mains.map((l, i) => lab(l, pm.lines[i])), hangPts, bins: { omega: pf.bins, main: pm.bins }, lines: out };
+    return { o, warn: chk.warn, two, cch, track, angleLen, align, fur: fur.map((l, i) => Object.assign(lab(l, pf.lines[i]), { joint: joints.some(j => Math.abs(j - l.at) < 0.6) })), mains: mains.map((l, i) => lab(l, pm.lines[i])), hangPts, bins: { omega: pf.bins, main: pm.bins }, lines: out };
   }
 
   // ---------- waste optimiser: try board lengths, directions, joint pattern and start wall ----------
@@ -317,7 +317,7 @@
       ctx.font = `${11 * fs}px system-ui`; ctx.fillStyle = p.full ? '#334155' : '#92400e'; ctx.fillText('\u2066' + (p.full ? res.o.L + '×' + res.o.W : Math.round(p.len) + '×' + Math.round(p.wid)) + '\u2069', x, y + 8 * fs);
     }
     // the omegas under the boards (true width), so you can see every joint sits on the middle of one
-    if (met && met.fur) { ctx.save(); for (const l of met.fur) { const [a, b] = l.seg.map(V.X); ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.strokeStyle = 'rgba(13,148,136,.55)'; ctx.lineWidth = Math.max(2 * fs, met.align.omegaW * V.s); ctx.stroke(); } ctx.restore(); }
+    if (met && met.fur) { ctx.save(); for (const l of met.fur.slice().sort((x, y) => x.joint - y.joint)) { const [a, b] = l.seg.map(V.X); ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.strokeStyle = l.joint ? 'rgba(219,39,119,.9)' : 'rgba(13,148,136,.55)'; ctx.lineWidth = Math.max((l.joint ? 3.5 : 2) * fs, met.align.omegaW * V.s); ctx.stroke(); } ctx.restore(); }
   }
   function drawMetal(ctx, w, h, room, res, fs) {
     fs = fs || 1; const V = frameView(room, w, h, 60 * fs); base(ctx, room, V, fs);
@@ -341,7 +341,7 @@
     res.mains.forEach(l => spliced(l, '#2563eb', 4));
     // omegas drawn at their real face width; board joints as a thin dashed line that must run along an omega centre
     const ow = res.align ? Math.max(3, res.align.omegaW * V.s / fs) : 3;
-    res.fur.forEach(l => spliced(l, res.two ? '#64748b' : '#0d9488', ow));
+    res.fur.forEach(l => spliced(l, l.joint ? '#db2777' : res.two ? '#64748b' : '#0d9488', l.joint ? ow + 1.5 : ow));
     if (res.align && res.align.on) { ctx.save(); ctx.setLineDash([6 * fs, 4 * fs]); for (const sg of res.align.jointSegs.flat()) line(sg, '#db2777', 1.6); ctx.restore(); }
     res.hangPts.forEach(p => { const [x, y] = V.X(p); ctx.beginPath(); ctx.arc(x, y, 4.5 * fs, 0, 7); ctx.fillStyle = '#dc2626'; ctx.fill(); });
     res.fur.forEach((l, k) => label(l, res.two ? '#334155' : '#0f766e', k)); res.mains.forEach((l, k) => label(l, '#1d4ed8', k));
