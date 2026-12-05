@@ -99,7 +99,7 @@
       }
     }
     // furniture (floor view only)
-    if (opts.furniture !== false && !opts.ceilingView) for (const r of rooms) for (const f of r.furniture || []) drawFurniture(ctx, v, f, pal, fs, opts);
+    if (opts.furniture !== false && !opts.ceilingView) for (const r of rooms) for (const f of r.furniture || []) { if (f.hidden) { if (opts.forReport) continue; ctx.save(); ctx.globalAlpha = 0.22; drawFurniture(ctx, v, f, pal, fs, opts); ctx.restore(); } else drawFurniture(ctx, v, f, pal, fs, opts); }
     // gypsum ceiling design outlines (ceiling view)
     if (opts.ceilingView) for (const r of rooms) drawCeiling(ctx, v, r, pal, opts);
     // sockets / switches

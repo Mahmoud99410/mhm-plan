@@ -380,6 +380,29 @@
     const [x, y] = V.X(res.feed); ctx.fillStyle = '#7c3aed'; ctx.fillRect(x - 11 * fs, y - 11 * fs, 22 * fs, 22 * fs); ctx.fillStyle = '#fff'; ctx.font = `bold ${10 * fs}px system-ui`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText('DB', x, y);
   }
 
-  const api = { drawWiring, LOADS, DEDICATED, sizeFor, wiring, wiringHouse, axes, boards, metal, packBars, checkMetal, optimizeBoards, tiles, optimizeTiles, drawTiles, electric, drawBoards, drawMetal, drawElectric };
+  // take-off of a built-in unit made of gypsum board: board faces, frame, corner bead, shelves, LED, doors
+  function builtTakeoff(f) {
+    const op = Object.assign({ mat: 'wood', T: 10, sections: 0, secKinds: '', shelves: 4, shelfMat: 'wood', drawers: 0, doorType: f.type === 'builtin' || f.type === 'bookshelf' ? 'none' : 'hinged', led: false, ledShelves: false }, f.opt || {});
+    const w = f.w, d = f.d, h = f.h, gyp = op.mat === 'gypsum', T = gyp ? Math.max(4, +op.T || 10) : 1.8;
+    const n = Math.max(1, op.sections || Math.max(1, Math.round(w / (f.type === 'wardrobe' ? 80 : 90))));
+    const a = String(op.secKinds || '').split(',').filter(Boolean);
+    const kinds = Array.from({ length: n }, (_, i) => a[i] || (f.type === 'wardrobe' ? (i === 0 ? 'hang' : i === n - 1 && n > 2 ? 'drawers' : i % 2 ? 'shelves' : 'hang') : f.type === 'tvUnit' ? (i === Math.floor(n / 2) ? 'tv' : 'shelves') : 'shelves'));
+    const sw = Math.max(5, (w - 2 * T - (n - 1) * T) / n);
+    let shelves = 0, rods = 0; kinds.forEach(k => { shelves += k === 'shelves' ? Math.max(1, op.shelves | 0) : k === 'hang' ? 1 : k === 'drawers' ? 3 : k === 'tv' ? 1 : 0; if (k === 'hang') rods++; });
+    const out = { gyp, n, sw, kinds, shelves, rods, shelfMat: op.shelfMat, area: 0, frame: 0, bead: 0, led: 0, doorType: op.doorType, doorArea: op.doorType === 'none' ? 0 : w * h / 1e4 };
+    if (gyp) {
+      const vert = n + 1; // sides + dividers: two faces each + front edge
+      out.area += vert * (2 * h * d + T * h);
+      out.area += w * d + w * T; // top (visible underside) + front edge
+      out.frame += vert * (2 * h + (Math.ceil(h / 60) + 1) * d) + 2 * w + (Math.ceil(w / 60) + 1) * d;
+      out.bead += vert * h + w;
+      if (op.shelfMat === 'gypsum') { out.area += shelves * (2 * sw * d + sw * 6); out.frame += shelves * (2 * sw + (Math.ceil(sw / 60) + 1) * d); out.bead += shelves * sw; }
+      out.area /= 1e4;
+    }
+    if (op.led) out.led += n * sw; if (op.ledShelves) out.led += shelves * sw;
+    return out;
+  }
+
+  const api = { builtTakeoff, drawWiring, LOADS, DEDICATED, sizeFor, wiring, wiringHouse, axes, boards, metal, packBars, checkMetal, optimizeBoards, tiles, optimizeTiles, drawTiles, electric, drawBoards, drawMetal, drawElectric };
   if (node) module.exports = api; else root.Pro = Object.assign(root.Pro || {}, api);
 })(typeof window !== 'undefined' ? window : globalThis);

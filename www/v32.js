@@ -258,6 +258,46 @@
       };
     });
   }
+  // ---- importing a project file (e.g. designed in another chat): new project, or merge into the open one keeping chosen furniture ----
+  function importSheet(raw, asNew) {
+    const C = A(), P = C.P, imp = C.migrate(C.clone(raw)), rooms = imp.rooms || [];
+    if (!P || !P.rooms.length || !rooms.length) { asNew(); return; }
+    const match = ir => (P.rooms.find(r => r.id === ir.id) || P.rooms.find(r => r.name === ir.name) || {}).id || 'new';
+    const st = rooms.map(ir => ({ to: match(ir), shape: true, take: Object.fromEntries((ir.furniture || []).map(f => [f.id, true])), keep: {} }));
+    C.sheet('📥 ' + t('importT'), '<div id="imB"></div>', (b, close) => {
+      const draw = () => {
+        $('#imB', b).innerHTML = `<p class="muted small">${t('importIntro')}</p>
+          <button class="dest best" id="imNew"><span>📁</span><div><b>${t('importNew')}</b><small>${esc(imp.name || '')} · ${rooms.length} ${t('rooms')}</small></div></button>
+          <h4>🔄 ${t('importMerge')} — ${esc(P.name)}</h4>
+          ${rooms.map((ir, i) => { const S2 = st[i], tr = S2.to !== 'new' && P.rooms.find(r => r.id === S2.to);
+            return `<div class="mcard"><div class="row"><b>📄 ${esc(ir.name)}</b><span class="grow"></span>→ <select data-imto="${i}"><option value="new">＋ ${t('newRoomW')}</option>${P.rooms.map(r => `<option value="${r.id}" ${S2.to === r.id ? 'selected' : ''}>${esc(r.name)}</option>`).join('')}</select></div>
+              ${tr ? `<label class="sw"><input type="checkbox" data-imshape="${i}" ${S2.shape ? 'checked' : ''}><span>${t('importShape')}</span></label>` : ''}
+              <p class="small"><b>${t('importTake')}</b></p><div class="optchips">${(ir.furniture || []).map(f => `<label class="optchip"><input type="checkbox" data-imtake="${i}|${f.id}" ${S2.take[f.id] ? 'checked' : ''}><span>${esc(f.name)}</span></label>`).join('') || '<small class="muted">—</small>'}</div>
+              ${tr ? `<p class="small"><b>${t('importKeep')}</b></p><div class="optchips">${(tr.furniture || []).map(f => `<label class="optchip"><input type="checkbox" data-imkeep="${i}|${f.id}" ${S2.keep[f.id] ? 'checked' : ''}><span>${esc(f.name)}</span></label>`).join('') || '<small class="muted">—</small>'}</div>` : ''}</div>`; }).join('')}
+          <div class="row end"><button class="btn" data-close>${t('cancel')}</button><button class="btn pri" id="imGo">✓ ${t('importApply')}</button></div>`;
+        $('#imNew', b).onclick = () => { close(); asNew(); };
+        $$('[data-imto]', b).forEach(x => x.onchange = () => { st[+x.dataset.imto].to = x.value; st[+x.dataset.imto].keep = {}; draw(); });
+        $$('[data-imshape]', b).forEach(x => x.onchange = () => { st[+x.dataset.imshape].shape = x.checked; });
+        $$('[data-imtake]', b).forEach(x => x.onchange = () => { const [i, id] = x.dataset.imtake.split('|'); st[+i].take[id] = x.checked; });
+        $$('[data-imkeep]', b).forEach(x => x.onchange = () => { const [i, id] = x.dataset.imkeep.split('|'); st[+i].keep[id] = x.checked; });
+        $('#imGo', b).onclick = () => {
+          let added = 0;
+          C.commit(() => {
+            rooms.forEach((ir, i) => {
+              const S2 = st[i], taken = (ir.furniture || []).filter(f => S2.take[f.id]).map(f => Object.assign(C.clone(f), { id: C.uid() }));
+              if (S2.to === 'new') { const nr = Object.assign(C.clone(ir), { id: C.uid(), furniture: taken }); P.rooms.push(nr); added += taken.length; return; }
+              const tr = P.rooms.find(r => r.id === S2.to); if (!tr) return;
+              if (S2.shape) ['corners', 'labels', 'height', 'slabH', 'wallT', 'openings', 'ceiling', 'ceilItems', 'ledLines', 'lights', 'wallColor', 'floor', 'type'].forEach(k => { if (ir[k] !== undefined) tr[k] = C.clone(ir[k]); });
+              if (S2.shape && (ir.sockets || []).length) tr.sockets = C.clone(ir.sockets);
+              tr.furniture = (tr.furniture || []).filter(f => S2.keep[f.id]).concat(taken); added += taken.length;
+            });
+          });
+          close(); C.toast('✓ ' + t('imported') + ' · ' + added + ' ' + t('itemsAdded'), 3500); C.go('plan');
+        };
+      };
+      draw();
+    }, { wide: true });
+  }
   function savePathSheet() {
     const C = A(), v = SP(), canTree = native() && cap() && cap().Folder, canDesk = !!root.mhmDesktop;
     C.sheet('📁 ' + t('spT'), `<p class="muted small">${t('spIntro')}</p>
@@ -600,5 +640,5 @@ Return ONLY JSON:
   let pend = 0;
   const watch = () => { const el = document.getElementById('page-rooms'); if (el) new MutationObserver(() => { cancelAnimationFrame(pend); pend = requestAnimationFrame(() => { try { after(); } catch (e) { console.error(e); } }); }).observe(el, { childList: true, subtree: true }); setTimeout(after, 500); };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', watch); else watch();
-  root.V32 = { exportDialog, savePathSheet, writeToSavePath, spLabel: () => (SP().mode === 'none' ? '' : spLabel()), zip, packBlob, action, after, syncAll, syncSheet, aiPackSheet, furnishSheet, materialsSheet, scanFurnSheet, roomSpec, promptText, hashOf, placeItems };
+  root.V32 = { importSheet, exportDialog, savePathSheet, writeToSavePath, spLabel: () => (SP().mode === 'none' ? '' : spLabel()), zip, packBlob, action, after, syncAll, syncSheet, aiPackSheet, furnishSheet, materialsSheet, scanFurnSheet, roomSpec, promptText, hashOf, placeItems };
 })(window);

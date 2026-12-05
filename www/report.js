@@ -103,7 +103,7 @@
     const c = document.createElement('canvas'); c.width = w; c.height = h; const ctx = c.getContext('2d');
     const v = D.fitView(rooms, w, h, 90);
     D.drawGrid(ctx, v, w, h, D.PAL.light, 10);
-    D.drawRooms(ctx, v, rooms, { pal: D.PAL.light, unit, fontScale: 1.5, colColor: opt.colColor, colMode: opt.colMode, colSize: opt.colSize });
+    D.drawRooms(ctx, v, rooms, { pal: D.PAL.light, unit, fontScale: 1.5, colColor: opt.colColor, colMode: opt.colMode, colSize: opt.colSize, forReport: true });
     void t; return c;
   }
   const loadImg = url => new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = url; });

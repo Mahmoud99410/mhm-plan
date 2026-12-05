@@ -24,7 +24,7 @@
         hangers: { on: false, rate: 1, price: 0 },
         installPrice: 0, materials: true,
         // exact take-off from each room's board plan and metal frame (site tools) instead of per-m² estimates
-        detailed: false, boardType: 'regular', boardTypes: { regular: { price: 0 }, moisture: { price: 0 }, fire: { price: 0 } },
+        detailed: false, builtIn: { beadPrice: 0, shelfPrice: 0 }, boardType: 'regular', boardTypes: { regular: { price: 0 }, moisture: { price: 0 }, fire: { price: 0 } },
         omega: { type: 't05', bar: 300, prices: { t04: 0, t05: 0, t06: 0 } },
         cch: { bar: 300, cut: 40, price: 0 },            // C-channel: hangers cut from bars + the angle round the walls
         track: { bar: 300, price: 0 },                   // bendable track for curved designs
@@ -183,6 +183,14 @@
         if (g.screws.on) lines.push(line('gypsum', 'screws', ceil(sheetA * g.screws.rate / g.screws.box), 'box', g.screws.price, { note: g.screws.box + ' pc' }));
         if (g.hangers.on && ceilA > 0) lines.push(line('gypsum', 'hangers', ceil(ceilA / M2 * g.hangers.rate), 'pc', g.hangers.price));
       }
+      // built-in units of gypsum board (wardrobes, shelves, TV units, niches…)
+      if (Pro()) { let bA = 0, bF = 0, bB = 0, ws = {}; for (const r of indoor) for (const f of r.furniture || []) { if (f.hidden || !['wardrobe', 'bookshelf', 'tvUnit', 'builtin'].includes(f.type)) continue; const B = Pro().builtTakeoff(f); if (B.gyp) { bA += B.area; bF += B.frame; bB += B.bead; } if (B.shelfMat === 'wood' && (B.gyp || f.type === 'builtin')) { const k = Math.round(B.sw) + '×' + Math.round(f.d - 3); ws[k] = (ws[k] || 0) + B.shelves; } }
+        const bi = g.builtIn || {};
+        if (bA > 0) { lines.push(line('gypsum', 'builtInBoards', ceil(bA * 1.12 * 1e4 / (g.boardL * g.boardW)), 'pc', mp(g.price), { note: G.fmtNum(bA, 2) + ' m²' }));
+          lines.push(line('gypsum', 'builtInFrame', ceil(bF * 1.05 / (g.omega && g.omega.bar || 300)), 'bar', mp((g.omega && g.omega.prices && g.omega.prices[g.omega.type]) || 0), { note: G.fmtNum(bF / 100, 1) + ' m' }));
+          lines.push(line('gypsum', 'cornerBead', ceil(bB * 1.05 / 300), 'bar', bi.beadPrice || 0, { note: G.fmtNum(bB / 100, 1) + ' m' })); }
+        Object.keys(ws).forEach(k => lines.push(line('gypsum', 'woodShelves', ws[k], 'pc', bi.shelfPrice || 0, { note: k + ' cm' })));
+      }
       lines.push(line('gypsum', 'gypsumArea', +total.toFixed(2), 'm2', 0));
       if (g.tape.on) lines.push(line('gypsum', 'tape', ceil(total * g.tape.rate / g.tape.roll), 'roll', g.tape.price, { note: g.tape.roll + ' m' }));
       if (g.compound.on) lines.push(line('gypsum', 'compound', ceil(total * g.compound.rate / g.compound.bag), 'bag', g.compound.price, { note: g.compound.bag + ' kg' }));
@@ -311,6 +319,9 @@
         lines.push(line('lighting', 'magDrivers', Math.max(1, Math.ceil(W / 160)), 'pc', li.magDriverPrice || 0, { note: '48V 200W · ' + Math.round(W) + ' W' }));
       }
     }
+    // ---- LED inside furniture ----
+    if (calc.lighting && calc.lighting.on && Pro()) { let L = 0; for (const r of indoor) for (const f of r.furniture || []) if (!f.hidden && ['wardrobe', 'bookshelf', 'tvUnit', 'builtin'].includes(f.type)) L += Pro().builtTakeoff(f).led;
+      if (L) lines.push(line('lighting', 'furnLed', +(L / 100).toFixed(2), 'm', calc.lighting.stripPrice || 0)); }
     // ---- wiring: cable per size, conduit, breakers ----
     if (calc.electric && calc.electric.on && calc.electric.wiring && calc.electric.wiring.on && Pro()) {
       const wc = calc.electric.wiring, H = Pro().wiringHouse(rooms, { diversity: wc.diversity || 0.6 });

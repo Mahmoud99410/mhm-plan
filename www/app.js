@@ -173,7 +173,7 @@
     if (tab === 'carp') renderCarp();
     if (window.ProUI) window.ProUI.after();
   }
-  function go(tb) { tab = tb; if (tb === '3d') v3Refit = true; renderAll(); if (tb === 'plan') requestAnimationFrame(() => { resizePlan(); drawPlan(); }); }
+  function go(tb) { tab = tb; renderAll(); if (tb === 'plan') requestAnimationFrame(() => { resizePlan(); drawPlan(); }); }
 
   let toastT = 0;
   function toast(msg, ms) { const el = $('#toast'); el.textContent = msg; el.classList.add('on'); clearTimeout(toastT); toastT = setTimeout(() => el.classList.remove('on'), ms || 2600); }
@@ -736,10 +736,10 @@
     ['#d6d3d1', 'Light grey'], ['#a8a29e', 'Warm grey'], ['#78716c', 'Stone'], ['#cbd5e1', 'Cloud blue'], ['#93c5fd', 'Sky'], ['#1e3a8a', 'Navy'],
     ['#bbf7d0', 'Mint'], ['#86efac', 'Pistachio'], ['#3f6212', 'Olive'], ['#fecaca', 'Blush'], ['#f9a8d4', 'Pink'], ['#fde68a', 'Butter'], ['#fdba74', 'Peach'], ['#7c2d12', 'Brick']];
   // per-type options shown in the furniture form (doors, drawers, lamp…)
-  const FURN_OPT_DEF = { wardrobe: { doors: 3, doorType: 'hinged', drawers: 0 }, nightstand: { drawers: 2, lamp: false }, dresser: { drawers: 4, mirror: true }, chestDrawers: { drawers: 5 }, bookshelf: { shelves: 5, doors: 0 }, tvUnit: { drawers: 2, doors: 2 }, kitchenBase: { doors: 1, drawers: 0 }, wallCabinet: { doors: 1 } };
+  const FURN_OPT_DEF = { builtin: { mat: 'gypsum', doorType: 'none', shelves: 4, shelfMat: 'gypsum', led: true }, wardrobe: { doors: 3, doorType: 'hinged', drawers: 0 }, nightstand: { drawers: 2, lamp: false }, dresser: { drawers: 4, mirror: true }, chestDrawers: { drawers: 5 }, bookshelf: { shelves: 5, doors: 0 }, tvUnit: { drawers: 2, doors: 2 }, kitchenBase: { doors: 1, drawers: 0 }, wallCabinet: { doors: 1 } };
   const FURN_PRESETS = [
     // [type, w, d, h, color, z, cat]
-    ['bedDouble', 160, 200, 50, '#c4a484', 0, 'bed'], ['bedSingle', 90, 190, 50, '#c4a484', 0, 'bed'], ['wardrobe', 200, 60, 240, '#8b5e3c', 0, 'bed'], ['nightstand', 50, 40, 55, '#8b5e3c', 0, 'bed'], ['dresser', 120, 45, 80, '#8b5e3c', 0, 'bed'], ['chestDrawers', 90, 45, 110, '#8b5e3c', 0, 'bed'],
+    ['bedDouble', 160, 200, 50, '#c4a484', 0, 'bed'], ['bedSingle', 90, 190, 50, '#c4a484', 0, 'bed'], ['wardrobe', 200, 60, 240, '#8b5e3c', 0, 'bed'], ['builtin', 120, 40, 220, '#f2efe9', 0, 'bed'], ['nightstand', 50, 40, 55, '#8b5e3c', 0, 'bed'], ['dresser', 120, 45, 80, '#8b5e3c', 0, 'bed'], ['chestDrawers', 90, 45, 110, '#8b5e3c', 0, 'bed'],
     ['sofa', 220, 90, 85, '#64748b', 0, 'living'], ['armchair', 90, 85, 85, '#64748b', 0, 'living'], ['coffeeTable', 110, 60, 45, '#78350f', 0, 'living'], ['tv', 140, 8, 80, '#0b0f17', 110, 'living'],
     ['tvWall', 300, 30, 260, '#f5f5f4', 0, 'living'], ['tvUnit', 180, 45, 50, '#334155', 0, 'living'], ['bookshelf', 100, 35, 200, '#a16207', 0, 'living'], ['plant', 50, 50, 120, '#15803d', 0, 'living'],
     ['rug', 200, 140, 1, '#9f1239', 0, 'living'], ['curtain', 200, 10, 260, '#e7e5e4', 0, 'living'],
@@ -938,8 +938,8 @@
     <details class="box" data-sec="furn" ${secOpen('furn', true)}><summary><b>🛋 ${t('furniture')}</b> ${r.furniture.length ? '· ' + r.furniture.length : ''}</summary>
       ${(() => { const bad = r.outdoor && r.openArea ? [] : r.furniture.filter(f => !D.furnCorners(f).every(p => G.pointInPoly(p, G.offsetPoly(r.corners, 2)))); const ov = r.furniture.filter(f => solidFurn(f) && r.furniture.some(o => o.id !== f.id && solidFurn(o) && quadsOverlap(D.furnCorners(f), D.furnCorners(o))));
         return bad.length || ov.length ? `<div class="warnbox">⚠ ${bad.length ? t('furnOutside') + ': <b>' + bad.map(f => esc(f.name)).join('، ') + '</b>' : ''} ${ov.length ? '<br>' + t('furnOverlap') + ': <b>' + ov.map(f => esc(f.name)).join('، ') + '</b>' : ''}<br><button class="tb pri" data-a="fixFurn">🧲 ${t('fixFurn')}</button></div>` : ''; })()}
-      ${r.furniture.map(f => `<div class="op"><span class="swatch-mini" style="background:${esc(f.color)}"></span>${f.photo ? `<img class="fthumb" src="${f.photo}">` : ''}<b>${esc(f.name)}</b><span class="muted">${G.fmtNum(f.w)}×${G.fmtNum(f.d)}×${G.fmtNum(f.h)}${f.z ? ' ↑' + G.fmtNum(f.z) : ''}</span><span class="grow"></span>
-        <button class="tb" data-a="editFurn" data-f="${f.id}">✎</button><button class="tb" data-a="rotFurn" data-f="${f.id}">⟳</button><button class="tb" data-a="dupFurn" data-f="${f.id}">⧉</button><button class="tb danger" data-a="delFurn" data-f="${f.id}">🗑</button></div>`).join('')}
+      ${r.furniture.map(f => `<div class="op ${f.hidden ? 'hiddenf' : ''}"><span class="swatch-mini" style="background:${esc(f.color)}"></span>${f.photo ? `<img class="fthumb" src="${f.photo}">` : ''}<b>${esc(f.name)}</b><span class="muted">${G.fmtNum(f.w)}×${G.fmtNum(f.d)}×${G.fmtNum(f.h)}${f.z ? ' ↑' + G.fmtNum(f.z) : ''}</span><span class="grow"></span>
+        <button class="tb ${f.hidden ? 'off' : ''}" data-a="hideFurn" data-f="${f.id}" title="${t('hideShow')}">${f.hidden ? '🙈' : '👁'}</button><button class="tb" data-a="editFurn" data-f="${f.id}">✎</button><button class="tb" data-a="rotFurn" data-f="${f.id}">⟳</button><button class="tb" data-a="dupFurn" data-f="${f.id}">⧉</button><button class="tb danger" data-a="delFurn" data-f="${f.id}">🗑</button></div>`).join('')}
       <div class="row"><button class="tb pri" data-a="addFurn">＋ ${t('addFurniture')}</button></div>
     </details>`;
   }
@@ -1289,11 +1289,30 @@
       <path d="M154 110 L184 95" stroke="#7c3aed" stroke-width="2"/><text x="170" y="112" font-size="11" fill="#7c3aed" font-weight="700">${t('depth')}</text>
       <path d="M20 108 L20 18" stroke="#64748b" stroke-dasharray="3 3"/><text x="8" y="70" font-size="10" fill="#64748b" transform="rotate(-90 8 70)">${t('wallW')}</text></svg>`;
   }
+  // built-in units (wardrobe, shelves, TV unit, niche…) in wood or gypsum board, with what is inside
+  const BUILT = ['wardrobe', 'bookshelf', 'tvUnit', 'builtin'];
+  const BUILT_DEF = { mat: 'wood', T: 10, sections: 0, secKinds: '', shelves: 4, shelfMat: 'wood', drawers: 0, doorType: 'hinged', doors: 0, led: false, ledShelves: false, ledColor: 'warm', rod: true, plinth: 8 };
+  function builtForm(f, o, num, ck) {
+    o = Object.assign({}, BUILT_DEF, o); const sec = (k, list, lab) => `<label class="fld"><span>${lab}</span><div class="seg wrapseg" data-fos="${k}">${list.map(v => `<button data-v="${v}" class="${o[k] === v ? 'on' : ''}">${t(k + '_' + v)}</button>`).join('')}</div></label>`;
+    const n = o.sections || autoSections(f, o), kinds = secKindsOf(f, o, n);
+    return `${sec('mat', ['wood', 'gypsum'], t('bodyMat'))}
+      ${o.mat === 'gypsum' ? `<p class="muted small">🧱 ${t('gypBuiltHint')}</p>${num('T', t('sideT'), 20)}` : ''}
+      <div class="g2">${num('sections', t('sectionsN') + ' (0 = ' + t('auto') + ': ' + n + ')', 8)}${num('shelves', t('shelvesPerSec'), 12)}</div>
+      <label class="fld"><span>${t('secLayout')}</span><div class="seclist">${kinds.map((k, i) => `<div class="secrow"><b>${i + 1}</b><select data-sk="${i}">${['shelves', 'hang', 'drawers', 'open', 'tv'].map(v => `<option value="${v}" ${k === v ? 'selected' : ''}>${t('sk_' + v)}</option>`).join('')}</select></div>`).join('')}</div></label>
+      ${sec('shelfMat', ['wood', 'gypsum', 'glass'], t('shelfMatT'))}
+      ${num('drawers', t('drawersN'), 10)}
+      ${sec('doorType', ['hinged', 'sliding', 'accordion', 'curtain', 'none'], t('doorsType'))}
+      ${num('doors', t('doorsN') + ' (0 = ' + t('auto') + ')', 12)}
+      ${ck('led', '💡 ' + t('ledInside'))}${ck('ledShelves', '💡 ' + t('ledShelves'))}
+      ${sec('ledColor', ['warm', 'neutral', 'cool'], t('ledColorT'))}`;
+  }
+  function autoSections(f, o) { return Math.max(1, Math.round(f.w / (f.type === 'wardrobe' ? 80 : 90))); }
+  function secKindsOf(f, o, n) { const a = String(o.secKinds || '').split(',').filter(Boolean); return Array.from({ length: n }, (_, i) => a[i] || (f.type === 'wardrobe' ? (i === 0 ? 'hang' : i === n - 1 && n > 2 ? 'drawers' : i % 2 ? 'shelves' : 'hang') : f.type === 'tvUnit' ? (i === Math.floor(n / 2) ? 'tv' : 'shelves') : 'shelves')); }
   function furnOptsForm(f) {
     const o = Object.assign({}, FURN_OPT_DEF[f.type] || {}, f.opt || {}), num = (k, label, max) => `<label class="fld"><span>${label}</span><input type="number" min="0" max="${max || 20}" step="1" data-fo="${k}" value="${o[k] || 0}"></label>`;
     const ck = (k, label) => `<label class="sw"><input type="checkbox" data-fo="${k}" ${o[k] ? 'checked' : ''}><span>${label}</span></label>`;
     let h = '';
-    if (f.type === 'wardrobe') h = `<label class="fld"><span>${t('doorsType')}</span><div class="seg" data-fos="doorType">${['hinged', 'sliding', 'none'].map(k => `<button data-v="${k}" class="${o.doorType === k ? 'on' : ''}">${t('dt_' + k)}</button>`).join('')}</div></label><div class="g2">${num('doors', t('doorsN'), 8)}${num('drawers', t('drawersN'), 10)}</div>`;
+    if (BUILT.includes(f.type)) h = builtForm(f, o, num, ck);
     if (f.type === 'nightstand') h = `<div class="g2">${num('drawers', t('drawersN'), 6)}</div>${ck('lamp', t('withLamp'))}`;
     if (f.type === 'dresser') h = `<div class="g2">${num('drawers', t('drawersN'), 10)}</div>${ck('mirror', t('withMirror'))}`;
     if (f.type === 'chestDrawers') h = `<div class="g2">${num('drawers', t('drawersN'), 10)}</div>`;
@@ -1326,7 +1345,7 @@
           <div class="g2">${ds.sides.map(sd => lenField(t('fromWallX') + ' ' + sd.wall, G.r2(sd.d), `data-side="${sd.k}" data-orig="${G.r2(sd.d)}"`)).join('')}</div>
           <div class="row"><button class="tb" id="fuRot">⟳ 90°</button><span class="muted small" id="fuRotV">${f.rot || 0}°</span></div></div>
       </div>
-      ${furnOptsForm(f)}
+      <div id="fuOpts">${furnOptsForm(f)}</div>
       <div class="row"><span>${t('color')}</span><input type="color" id="fuC" value="${esc(f.color)}"><code id="fuCx">${esc(f.color)}</code><span class="grow"></span><label class="sw"><input type="checkbox" id="fuSave"><span>${t('saveToLib')}</span></label></div>
       <div class="row end"><button class="btn danger" id="fuDel">🗑</button><button class="btn" data-close>${t('cancel')}</button><button class="btn pri" id="fuOk">${t('save')}</button></div>`, (b, close) => {
       let photo = f.photo || '', rot = f.rot || 0;
@@ -1344,8 +1363,14 @@
       $$('[data-fw]', b).forEach(x => x.onclick = () => { wi = +x.dataset.fw; $$('[data-fw]', b).forEach(y => y.classList.toggle('on', y === x)); wallInfo(); });
       const topUpd = () => { const z = parse($('#fuZ', b).value) || 0, top = parse($('#fuTopH', b).value); $('#fuToC', b).value = G.fmtNum(r.height - top); if (top <= z) $('#fuToC', b).value = '⚠'; void z; };
       ['#fuZ', '#fuTopH'].forEach(q => $(q, b).addEventListener('input', topUpd));
-      $$('[data-fo]', b).forEach(i => i.onchange = () => { opt[i.dataset.fo] = i.type === 'checkbox' ? i.checked : Math.max(0, Math.round(+i.value || 0)); });
-      $$('[data-fos]', b).forEach(sg => $$('button', sg).forEach(x => x.onclick = () => { opt[sg.dataset.fos] = x.dataset.v; $$('button', sg).forEach(y => y.classList.toggle('on', y === x)); }));
+      $$('[data-fo]', b).forEach(i => i.onchange = () => { opt[i.dataset.fo] = i.type === 'checkbox' ? i.checked : Math.max(0, Math.round(+i.value || 0)); if (BUILT.includes(f.type) && ['sections', 'mat'].includes(i.dataset.fo)) refreshOpts(); });
+      $$('[data-sk]', b).forEach(i => i.onchange = () => { const n = opt.sections || autoSections(f, opt), k = secKindsOf(f, opt, n); k[+i.dataset.sk] = i.value; opt.secKinds = k.join(','); });
+      const refreshOpts = () => { const box = $('#fuOpts', b); if (!box) return; box.innerHTML = furnOptsForm(Object.assign({}, f, { opt })); bindOpts(); };
+      const bindOpts = () => { const box = $('#fuOpts', b); if (!box) return;
+        $$('[data-fo]', box).forEach(i => i.onchange = () => { opt[i.dataset.fo] = i.type === 'checkbox' ? i.checked : Math.max(0, Math.round(+i.value || 0)); if (['sections'].includes(i.dataset.fo)) refreshOpts(); });
+        $$('[data-sk]', box).forEach(i => i.onchange = () => { const n = opt.sections || autoSections(f, opt), k = secKindsOf(f, opt, n); k[+i.dataset.sk] = i.value; opt.secKinds = k.join(','); });
+        $$('[data-fos]', box).forEach(sg => $$('button', sg).forEach(x => x.onclick = () => { opt[sg.dataset.fos] = x.dataset.v; $$('button', sg).forEach(y => y.classList.toggle('on', y === x)); if (sg.dataset.fos === 'mat') refreshOpts(); })); };
+      $$('[data-fos]', b).forEach(sg => $$('button', sg).forEach(x => x.onclick = () => { opt[sg.dataset.fos] = x.dataset.v; $$('button', sg).forEach(y => y.classList.toggle('on', y === x)); if (sg.dataset.fos === 'mat' && BUILT.includes(f.type)) refreshOpts(); }));
       const cb = $('#fuCarp', b); if (cb) cb.onclick = () => { close(); const d0 = (S.library.designs || []).find(x => x.id === f.design.id); if (!d0) { S.library.designs = S.library.designs || []; S.library.designs.unshift(clone(f.design)); } carpView = f.design.id; go('carp'); };
       $('#fuC', b).oninput = e => { $('#fuCx', b).textContent = e.target.value; };
       $$('#stShape button', b).forEach(x => x.onclick = () => $$('#stShape button', b).forEach(y => y.classList.toggle('on', y === x)));
@@ -1951,7 +1976,7 @@
   }
 
   // ---------------- 3D tab ----------------
-  let v3Mounted = false, v3Refit = true;
+  let v3Mounted = false, v3Refit = true, v3Key = '';
   let v3Mode = 'orbit';
   function render3D() {
     const v = P.v3;
@@ -1959,10 +1984,12 @@
     const walk = v3Mode === 'walk';
     $('#v3Bar').innerHTML = `<div class="seg v3seg"><button data-v3m="orbit" class="${!walk ? 'on' : ''}">🧊 ${t('outsideView')}</button><button data-v3m="walk" class="${walk ? 'on' : ''}">🚶 ${t('insideView')}</button></div>
       <select id="v3Room"><option value="">${t('house')}</option>${P.rooms.map(r => `<option value="${r.id}" ${r.id === v.roomId ? 'selected' : ''}>${esc(r.name)}</option>`).join('')}</select>
-      ${['windows', 'doors', 'columns', 'ceiling', 'labels', 'dims', 'furniture', 'lights'].filter(k => !(walk && (k === 'ceiling' || k === 'labels' || k === 'columns')) && !(!walk && k === 'dims')).map(k => `<button class="chip ${v[k] ? 'on' : ''}" data-v3="${k}">${t('show' + k[0].toUpperCase() + k.slice(1))}</button>`).join('')}
+      ${['windows', 'doors', 'columns', 'ceiling', 'labels', 'dims', 'furniture', 'inside', 'lights'].filter(k => !(walk && (k === 'ceiling' || k === 'labels' || k === 'columns')) && !(!walk && k === 'dims')).map(k => `<button class="chip ${v[k] ? 'on' : ''}" data-v3="${k}">${t('show' + k[0].toUpperCase() + k.slice(1))}</button>`).join('')}
       <button class="chip ${v.night ? 'on' : ''}" data-v3="night">${v.night ? '🌙' : '☀️'} ${t(v.night ? 'nightMode' : 'dayMode')}</button><button class="chip" data-a="v3snap">📷</button><button class="chip" data-a="tour">🎬 ${t('videoTour')}</button>`;
     $('#v3Hint').textContent = walk ? t('walkHint') : t('tap3d');
     $('#v3Joy').hidden = !walk;
+    let cb = $('#v3Corners'); if (!cb) { cb = document.createElement('div'); cb.id = 'v3Corners'; cb.className = 'v3corners'; $('#v3Canvas').appendChild(cb); }
+    cb.hidden = !walk; if (walk) cb.innerHTML = `<button data-a="v3corner" data-d="-1">◀</button><span id="v3CornerL">${t('cornerW')}</span><button data-a="v3corner" data-d="1">▶</button><button data-a="v3corner" data-d="0" title="${t('centerW')}">⊙</button>`;
     if (!$('#v3Zoom')) { const z = document.createElement('div'); z.id = 'v3Zoom'; z.className = 'zoomb'; z.innerHTML = '<button data-zm="1.15">＋</button><button data-zm="0.87">－</button>'; $('#v3Canvas').appendChild(z); z.addEventListener('click', e => { const b2 = e.target.closest('[data-zm]'); if (b2 && window.View3D) window.View3D.zoom(+b2.dataset.zm); }); }
     const go3 = () => {
       if (!window.View3D) return;
@@ -1975,6 +2002,8 @@
       }
       const rooms = v.roomId ? P.rooms.filter(r => r.id === v.roomId) : P.rooms;
       if (V.mode !== v3Mode) { V.mode = v3Mode; V.walk.room = v.roomId || (sel || (P.rooms[0] && P.rooms[0].id)); V.controls.enabled = v3Mode === 'orbit'; v3Refit = true; }
+      // keep the camera where it was after edits; reframe only when the view or room changes
+      const key = v3Mode + '|' + (walk ? V.walk.room : v.roomId) + '|' + P.id; if (key !== v3Key) { v3Key = key; v3Refit = true; }
       V.show(walk ? P.rooms : rooms, Object.assign({}, v, { columnSize: S.colSize, colColor: S.colColor, colMode: S.colMode, lib: S.library, calc: P.calc, furniture: v.furniture, lightsOn: v.lights }), v3Refit); v3Refit = false;
     };
     if (window.View3D) requestAnimationFrame(go3); else window.addEventListener('view3d-ready', () => requestAnimationFrame(go3), { once: true });
@@ -2063,6 +2092,7 @@
       ${qSub('gypsum.screws', t('screws'), qNum(t('perM2pcs'), 'gypsum.screws.rate') + qNum(t('boxPcs'), 'gypsum.screws.box') + qPrice('gypsum.screws.price', 'u_box'))}
       ${qSub('gypsum.tape', t('tape'), qNum(t('mPerM2'), 'gypsum.tape.rate') + qNum(t('rollM'), 'gypsum.tape.roll') + qPrice('gypsum.tape.price', 'u_roll'))}
       ${qSub('gypsum.compound', t('compound'), qNum(t('kgPerM2'), 'gypsum.compound.rate') + qNum(t('bag'), 'gypsum.compound.bag') + qPrice('gypsum.compound.price', 'u_bag'))}
+      <h4>🧱 ${t('builtInT')}</h4><p class="muted small">${t('builtInQHint')}</p><div class="g2">${numField(t('cornerBead') + ' (' + S.currency + '/' + t('u_bar') + ')', (c.gypsum.builtIn || {}).beadPrice || 0, 'data-q="gypsum.builtIn.beadPrice"', { cls: 'price' })}${numField(t('woodShelves') + ' (' + S.currency + '/' + t('u_pc') + ')', (c.gypsum.builtIn || {}).shelfPrice || 0, 'data-q="gypsum.builtIn.shelfPrice"', { cls: 'price' })}</div>
       ${c.gypsum.detailed ? '' : qSub('gypsum.hangers', t('hangers'), qNum(t('perM2pcs'), 'gypsum.hangers.rate') + qPrice('gypsum.hangers.price', 'u_pc'))}
       <div class="row"><button class="tb" data-a="openLib" data-lib="boards">📚 ${t('fromLibrary')}</button></div>
       ${roomSel('gypsum', ['ceiling', 'walls'])}`)}
@@ -2265,7 +2295,7 @@
       <div class="chips" id="sTypes">${typesHtml()}</div>
       <div class="row"><input id="sTypeIn" class="grow" placeholder="${t('typeName')}"><button class="btn" id="sTypeAdd">＋ ${t('addType')}</button></div>
       <div class="row end"><button class="btn" data-close>${t('cancel')}</button><button class="btn pri" id="sOk">${t('save')}</button></div>
-      <p class="muted center">MHM Plan v3.4.1</p>`, (b, close) => {
+      <p class="muted center">MHM Plan v3.5.0</p>`, (b, close) => {
       let col = S.colColor; const types = clone(S.types || []);
       const setCol = c => { col = c; $('#sColC', b).value = c; $$('.swatch', b).forEach(x => x.classList.toggle('on', x.dataset.c === c)); };
       $$('.swatch', b).forEach(x => x.onclick = () => setCol(x.dataset.c));
@@ -2304,7 +2334,7 @@
       $('#bakB', b).onclick = () => { close(); backupSheet(); };
       $('#impF', b).onchange = async e => {
         const f = e.target.files[0]; if (!f) return;
-        try { const raw = JSON.parse(await f.text()); if (raw && raw.kind === 'backup') { restoreBackup(raw, 'merge'); close(); toast('✓ ' + t('restored')); return; } const p = migrate(raw); p.id = uid(); p.updated = Date.now(); LS.set('p.' + p.id, p); index.unshift({ id: p.id, name: p.name, updated: p.updated }); LS.set('index', index); loadProject(p.id); toast(t('imported')); close(); go('plan'); }
+        try { const raw = JSON.parse(await f.text()); if (raw && raw.kind === 'backup') { restoreBackup(raw, 'merge'); close(); toast('✓ ' + t('restored')); return; } const asNew = () => { const p = migrate(raw); p.id = uid(); p.updated = Date.now(); LS.set('p.' + p.id, p); index.unshift({ id: p.id, name: p.name, updated: p.updated }); LS.set('index', index); loadProject(p.id); toast(t('imported')); close(); go('plan'); }; if (window.V32 && raw && raw.rooms) { close(); window.V32.importSheet(raw, asNew); } else asNew(); }
         catch (err) { toast(t('invalid')); }
       };
     });
@@ -2363,6 +2393,8 @@
         case 'editTablo': { const rr = room(roomView); tabloSheet(rr, rr.ceilItems.find(x => x.id === a.dataset.t)); break; }
         case 'dupTablo': { const rr = room(roomView); commit(() => { const it = rr.ceilItems.find(x => x.id === a.dataset.t); rr.ceilItems.push(Object.assign(clone(it), { id: uid(), x: it.x + 30, y: it.y - 30 })); }); break; }
         case 'delTablo': { const rr = room(roomView); commit(() => { rr.ceilItems = rr.ceilItems.filter(x => x.id !== a.dataset.t); }); break; }
+        case 'hideFurn': { const rr = room(roomView); commit(() => { const f = rr.furniture.find(f => f.id === a.dataset.f); f.hidden = !f.hidden; }); break; }
+        case 'v3corner': if (window.View3D) { window.View3D.gotoCorner(+a.dataset.d); } break;
         case 'editFurn': { const rr = room(roomView); furnSheet(rr, rr.furniture.find(f => f.id === a.dataset.f)); break; }
         case 'rotFurn': { const rr = room(roomView); commit(() => { const f = rr.furniture.find(f => f.id === a.dataset.f); f.rot = ((f.rot || 0) + 90) % 360; }); break; }
         case 'delFurn': { const rr = room(roomView); commit(() => { rr.furniture = rr.furniture.filter(f => f.id !== a.dataset.f); }); break; }

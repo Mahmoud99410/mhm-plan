@@ -68,6 +68,8 @@ function furniture(f, o) {
   const legs = (top, th, inset, mat) => { const lw = Math.min(5, w / 10); for (const [sx, sz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) box(lw, top - th, lw, mat || dark, sx * (w / 2 - inset), (top - th) / 2, sz * (d / 2 - inset), g); };
   let photoMat = null;
   if (f.photo) { const t = new THREE.TextureLoader().load(f.photo); t.colorSpace = THREE.SRGBColorSpace; photoMat = std('#ffffff', 0.6, { map: t }); }
+  const fo = f.opt || {};
+  if (f.type === 'builtin' || (['wardrobe', 'bookshelf', 'tvUnit'].includes(f.type) && (fo.mat || fo.secKinds || fo.sections || fo.led || fo.shelfMat || ['accordion', 'curtain'].includes(fo.doorType) || o.inside))) { builtUnit(f, o, g, c); return finishFurn(g, f, null, w, h, d); }
   switch (f.type) {
     case 'bedDouble': case 'bedSingle': {
       box(w, 30, d, body, 0, 15, 0, g); box(w - 6, 22, d - 8, white, 0, 41, 3, g);
@@ -178,10 +180,64 @@ function furniture(f, o) {
     case 'treeRound': case 'palm': case 'cypress': case 'bush': case 'flowerBed': case 'rosePot': case 'vaseTall': case 'planter': case 'gardenLight': case 'bench': buildPlant(f, g); break;
     default: box(w, h, d, photoMat || body, 0, h / 2, 0, g); photoMat = null;
   }
+  return finishFurn(g, f, photoMat, w, h, d);
+}
+function finishFurn(g, f, photoMat, w, h, d) {
   if (photoMat) { const fr = new THREE.Mesh(new THREE.PlaneGeometry(w * 0.96, Math.max(5, h) * 0.9), photoMat); fr.position.set(0, h / 2, d / 2 + 0.6); g.add(fr); }
   g.position.set(f.x, f.z || 0, -f.y); g.rotation.y = (f.rot || 0) * Math.PI / 180;
   g.traverse(m => { m.userData.furn = f.id; });
-  void o; return g;
+  return g;
+}
+// built-in unit (wardrobe, shelves, TV unit, niche) in wood or gypsum board, with sections, shelves, rod, drawers, LED and doors
+const LEDC = { warm: '#ffc887', neutral: '#fff1d6', cool: '#dbeafe' };
+function builtUnit(f, o, g, c) {
+  const w = f.w, d = f.d, h = f.h;
+  const op = Object.assign({ mat: 'wood', T: 10, sections: 0, secKinds: '', shelves: 4, shelfMat: 'wood', drawers: 0, doorType: f.type === 'builtin' ? 'none' : f.type === 'bookshelf' ? 'none' : 'hinged', doors: 0, led: false, ledShelves: false, ledColor: 'warm', plinth: 8 }, f.opt || {});
+  const gyp = op.mat === 'gypsum', T = gyp ? Math.max(4, +op.T || 10) : 1.8, Tt = gyp ? Math.min(T, 8) : 1.8, pl = gyp ? 0 : (op.plinth || 0);
+  const bodyM = gyp ? std('#f4f1ec', 0.95) : std(c, 0.7), inM = gyp ? std('#efe9e1', 0.95) : std(c.clone().multiplyScalar(1.08), 0.75), metal = std('#cbd5e1', 0.3, { metalness: 0.85 });
+  const n = Math.max(1, op.sections || Math.max(1, Math.round(w / (f.type === 'wardrobe' ? 80 : 90))));
+  const a = String(op.secKinds || '').split(',').filter(Boolean);
+  const kinds = Array.from({ length: n }, (_, i) => a[i] || (f.type === 'wardrobe' ? (i === 0 ? 'hang' : i === n - 1 && n > 2 ? 'drawers' : i % 2 ? 'shelves' : 'hang') : f.type === 'tvUnit' ? (i === Math.floor(n / 2) ? 'tv' : 'shelves') : 'shelves'));
+  const sw = Math.max(5, (w - 2 * T - (n - 1) * T) / n), y0 = Math.max(pl, gyp ? 0 : 1.8), y1 = h - Tt;
+  // carcass: sides and dividers, top, plinth, back
+  for (let i = 0; i <= n; i++) box(T, h, d, bodyM, -w / 2 + T / 2 + i * (sw + T), h / 2, 0, g);
+  box(w, Tt, d, bodyM, 0, h - Tt / 2, 0, g);
+  if (pl) box(w - 2 * T, pl, d - 5, std(c.clone().multiplyScalar(0.6), 0.6), 0, pl / 2, -2.5, g); else if (!gyp) box(w, 1.8, d, bodyM, 0, 0.9, 0, g);
+  box(w - 2 * T, h - Tt - y0, 0.8, inM, 0, y0 + (h - Tt - y0) / 2, -d / 2 + 0.4, g);
+  const shT = op.shelfMat === 'gypsum' ? 6 : op.shelfMat === 'glass' ? 0.8 : 1.8;
+  const shM = op.shelfMat === 'gypsum' ? bodyM : op.shelfMat === 'glass' ? std('#cfe8ef', 0.05, { transparent: true, opacity: 0.35, metalness: 0.1 }) : std(gyp ? '#c8a97e' : c.clone().multiplyScalar(1.05), 0.7);
+  const ledM = std('#ffffff', 0.4, { emissive: new THREE.Color(LEDC[op.ledColor] || LEDC.warm), emissiveIntensity: 2.2 });
+  const shelf = (cx, y) => { box(sw, shT, d - 3, shM, cx, y, -1, g); if (op.ledShelves) box(sw - 2, 0.6, 1.2, ledM, cx, y - shT / 2 - 0.4, d / 2 - 5, g); };
+  const cloth = ['#1e3a8a', '#9f1239', '#374151', '#a16207', '#e5e7eb', '#065f46'];
+  kinds.forEach((k, i) => {
+    const cx = -w / 2 + T + sw / 2 + i * (sw + T), H = y1 - y0;
+    if (k === 'shelves') { const m = Math.max(1, op.shelves | 0); for (let j = 1; j <= m; j++) shelf(cx, y0 + j * H / (m + 1)); }
+    else if (k === 'hang') {
+      shelf(cx, y1 - 32);
+      const rod = new THREE.Mesh(new THREE.CylinderGeometry(1.2, 1.2, sw - 2, 12), metal); rod.rotation.z = Math.PI / 2; rod.position.set(cx, y1 - 40, 0); g.add(rod);
+      const nc = Math.max(2, Math.floor(sw / 9)); for (let j = 0; j < nc; j++) box(1.8, Math.min(100, H * 0.5), d * 0.55, std(cloth[(i + j) % cloth.length], 0.95), cx - sw / 2 + 5 + j * (sw - 10) / Math.max(1, nc - 1), y1 - 42 - Math.min(100, H * 0.5) / 2, 0, g);
+    } else if (k === 'drawers') {
+      const nd = Math.max(2, op.drawers || 3), dh = Math.min(22, H * 0.5 / nd);
+      for (let j = 0; j < nd; j++) { box(sw - 1, dh - 1.2, 1.8, std(c, 0.65), cx, y0 + j * dh + dh / 2, d / 2 - 1, g); box(Math.min(20, sw * 0.35), 1.2, 1.8, metal, cx, y0 + j * dh + dh / 2 + dh * 0.2, d / 2 + 0.4, g); }
+      shelf(cx, y0 + nd * dh + 1); const rest = y1 - (y0 + nd * dh); for (let j = 1; j <= 2; j++) shelf(cx, y0 + nd * dh + j * rest / 3);
+    } else if (k === 'tv') { box(sw, H, 0.6, std(c.clone().multiplyScalar(0.5), 0.6), cx, y0 + H / 2, -d / 2 + 1, g); shelf(cx, y0 + Math.min(45, H * 0.25)); }
+    if (op.led) box(sw - 2, 1, 1.6, ledM, cx, y1 - 1.2, d / 2 - 4, g);
+  });
+  if (op.led && o.lightsOn !== false) { const L = new THREE.PointLight(LEDC[op.ledColor] || LEDC.warm, 0.6, Math.max(w, h) * 1.2, 2); L.position.set(0, h * 0.8, d / 2 - 6); g.add(L); }
+  // doors — see-through when “inside view” is on
+  const seeIn = !!o.inside, doorM = seeIn ? std(c, 0.6, { transparent: true, opacity: 0.12, depthWrite: false }) : std(gyp ? new THREE.Color(f.color || '#d6c7b2') : c, 0.6);
+  const H2 = h - y0 - (gyp ? Tt : 0), yc = y0 + H2 / 2, dt = op.doorType;
+  if (dt === 'hinged') { const nd = op.doors || (f.type === 'wardrobe' ? n * 2 : n); for (let i = 0; i < nd; i++) { const dw = w / nd, x = -w / 2 + (i + 0.5) * dw; box(dw - 0.6, H2 - 0.6, 1.8, doorM, x, yc, d / 2 + 0.9, g); if (!seeIn) box(1.5, Math.min(30, H2 * 0.25), 2, metal, x + (i % 2 ? -dw / 2 + 5 : dw / 2 - 5), yc, d / 2 + 2.4, g); } }
+  else if (dt === 'sliding') { const nd = op.doors || Math.max(2, Math.round(w / 100)); for (let i = 0; i < nd; i++) { const x = -w / 2 + (i + 0.5) * w / nd; box(w / nd + (nd > 1 ? 4 : 0) - 1, H2 - 1, 1.6, doorM, x, yc, d / 2 + (i % 2 ? 3.5 : 0.9), g); } box(w, 3, 5, metal, 0, h - 1.5, d / 2 + 2, g); }
+  else if (dt === 'accordion') { // folding leaves, zig-zag
+    const nl = op.doors || Math.max(4, Math.round(w / 14)) * 1, lw = w / nl;
+    for (let i = 0; i < nl; i++) { const m = new THREE.Mesh(new THREE.BoxGeometry(lw * 1.02, H2 - 1, 1.2), doorM); m.position.set(-w / 2 + (i + 0.5) * lw, yc, d / 2 + 2); m.rotation.y = (i % 2 ? 1 : -1) * 0.28; m.castShadow = true; g.add(m); }
+    box(w, 2.5, 4, metal, 0, h - 1.2, d / 2 + 2, g);
+  } else if (dt === 'curtain') {
+    const nf = Math.max(6, Math.round(w / 9)), fm = seeIn ? doorM : std(new THREE.Color(f.color || '#e9e2d6').lerp(new THREE.Color('#ffffff'), 0.25), 0.95);
+    for (let i = 0; i < nf; i++) box(w / nf + 0.6, H2 - 2, 1.2, fm, -w / 2 + (i + 0.5) * w / nf, yc - 1, d / 2 + 3 + (i % 2 ? 2 : 0), g);
+    box(w, 2, 2, metal, 0, h - 1, d / 2 + 3, g);
+  }
 }
 
 // textures for carpentry designs
@@ -389,7 +445,7 @@ function buildRooms(rooms, o, onTex) {
     // ceiling + gypsum design
     if (r.outdoor) { // garden / entrance: floor + optional low fence, no walls or ceiling
       if (r.fence) W.forEach(w => { const L = w.length; const m = wallMatrix(w); const lg = new THREE.Group(); lg.applyMatrix4(m); grp.add(lg); box(L, 100, 8, std('#e7e5e4', 0.8), L / 2, 50, 4, lg); box(L, 6, 14, std('#a8a29e', 0.7), L / 2, 103, 4, lg); });
-      if (o.furniture !== false) for (const f of r.furniture || []) grp.add(furniture(f, o));
+      if (o.furniture !== false) for (const f of r.furniture || []) if (!f.hidden) grp.add(furniture(f, o));
       if (o.labels) { const c = G.centroid(r.corners); const sp = textSprite(r.name, '#0f172a', 'rgba(255,255,255,0.85)', 20); sp.position.set(c.x, 8, -c.y); grp.add(sp); }
       continue;
     }
@@ -544,7 +600,7 @@ function buildRooms(rooms, o, onTex) {
       }
     }
     if (!lit && dyn < DYN_MAX) { const cen = G.centroid(r.corners); const pl = new THREE.PointLight('#fff4e0', 6, 0, 2); pl.position.set(cen.x, H - 25, -cen.y); grp.add(pl); dyn++; }
-    if (o.furniture !== false) for (const f of r.furniture || []) grp.add(furniture(f, o));
+    if (o.furniture !== false) for (const f of r.furniture || []) if (!f.hidden) grp.add(furniture(f, o));
     if (o.dims) { // measurements shown inside the room: walls, openings, furniture, ceiling, tablos
       const T = k => (window.t ? window.t(k) : k), fm = v => G.fmtNum(v);
       const lab = (txt, bg, size, x, y, z) => { const sp = textSprite(txt, '#fff', bg, size); sp.material.depthTest = true; sp.renderOrder = 5; sp.position.set(x, y, -z); grp.add(sp); };
@@ -644,9 +700,11 @@ const View3D = {
       return;
     }
     if (this.mode !== 'walk') { this.controls.update(); return; }
+    if (this.glide) this.glide();
     const w = this.walk, k = this.keys || {};
     const fx = w.move.y + (k.w || k.arrowup ? 1 : 0) - (k.s || k.arrowdown ? 1 : 0), sx = w.move.x + (k.d || k.arrowright ? 1 : 0) - (k.a || k.arrowleft ? 1 : 0);
-    const sp = 0.03;
+    const now = performance.now(), dtf = Math.min(3, Math.max(0.5, (now - (this.lastT || now)) / 16.7)); this.lastT = now;
+    const sp = 0.045 * dtf; // frame-rate independent, a little faster
     if (fx || sx) {
       const dx = (-Math.sin(w.yaw) * fx + Math.cos(w.yaw) * sx) * sp, dz = (-Math.cos(w.yaw) * fx - Math.sin(w.yaw) * sx) * sp;
       const nx = this.camera.position.x + dx, nz = this.camera.position.z + dz;
@@ -693,6 +751,20 @@ const View3D = {
     this.camera.fov = 50; this.camera.updateProjectionMatrix();
     const d = new THREE.Vector3(0.7, 1.4, 1.0).normalize(), dist = (s * 0.55) / Math.tan(this.camera.fov * Math.PI / 360) / Math.min(1, this.camera.aspect || 1);
     this.camera.position.copy(c.clone().add(d.multiplyScalar(dist))); this.controls.target.copy(c); this.controls.update();
+  },
+  // jump straight to a corner of the room (or its middle) instead of walking there
+  gotoCorner(dir) {
+    if (this.mode !== 'walk') return;
+    const r = (this.walk.room && this.rooms.find(x => x.id === this.walk.room)) || this.rooms[0]; if (!r) return;
+    const n = r.corners.length, c = G.centroid(r.corners), inner = G.offsetPoly(r.corners, -45);
+    let pos, look;
+    if (!dir) { pos = G.pointInPoly(c, r.corners) ? c : inner[0]; look = null; this.walk.corner = -1; }
+    else { const i = (((this.walk.corner == null || this.walk.corner < 0 ? (dir > 0 ? -1 : 0) : this.walk.corner) + dir) % n + n) % n; this.walk.corner = i; pos = inner[i] || r.corners[i]; look = c; }
+    const from = { x: this.camera.position.x, z: this.camera.position.z, yaw: this.walk.yaw }, to = { x: pos.x / 100, z: -pos.y / 100, yaw: look ? Math.atan2(-(look.x - pos.x), (look.y - pos.y)) : this.walk.yaw };
+    let dy = to.yaw - from.yaw; dy = Math.atan2(Math.sin(dy), Math.cos(dy));
+    const t0 = performance.now(), ms = 450; this.walk.pitch = -0.1;
+    this.glide = () => { const k = Math.min(1, (performance.now() - t0) / ms), e = k * k * (3 - 2 * k); this.camera.position.x = from.x + (to.x - from.x) * e; this.camera.position.z = from.z + (to.z - from.z) * e; this.walk.yaw = from.yaw + dy * e; if (k >= 1) this.glide = null; };
+    const lab = document.getElementById('v3CornerL'); if (lab) lab.textContent = this.walk.corner >= 0 ? ((r.labels && r.labels[this.walk.corner]) || String.fromCharCode(65 + this.walk.corner)) : '⊙';
   },
   setMode(m, roomId) { this.mode = m; this.walk.room = roomId || null; this.controls.enabled = m === 'orbit'; this.rebuild(true); },
   setMove(x, y) { this.walk.move.x = x; this.walk.move.y = y; },

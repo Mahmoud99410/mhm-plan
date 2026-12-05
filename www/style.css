@@ -335,3 +335,11 @@ table.res.order td small { font-weight: 400; }
 .omegacard .seg { margin: 6px 0 8px; }
 .jointfig { background: #fff; border-radius: 10px; padding: 4px; margin: 6px 0; } .jointfig svg { width: 100%; max-height: 110px; display: block; }
 .bigval { display: block; font-size: 20px; padding: 10px 0; color: var(--pri2); }
+.op.hiddenf { opacity: .5; } .op.hiddenf b { text-decoration: line-through; }
+.tb.off { filter: grayscale(1); }
+.v3corners { position: absolute; top: 10px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 6px; z-index: 5; background: rgba(15, 23, 42, .72); border-radius: 999px; padding: 4px 6px; }
+.v3corners[hidden] { display: none; }
+.v3corners button { width: 44px; height: 44px; border-radius: 50%; border: 0; background: #0d9488; color: #fff; font-size: 18px; font-weight: 700; }
+.v3corners span { color: #fff; font-weight: 700; min-width: 56px; text-align: center; font-size: 14px; }
+.seclist { display: flex; flex-direction: column; gap: 6px; } .secrow { display: flex; align-items: center; gap: 8px; } .secrow b { width: 22px; text-align: center; } .secrow select { flex: 1; }
+.wrapseg { flex-wrap: wrap; }
