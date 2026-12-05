@@ -68,7 +68,7 @@
   let dirty = false;
   function updSaveBtn() { const b = document.getElementById('saveBtn'); if (b) { b.classList.toggle('dirty', dirty); b.title = dirty ? t('unsaved') : t('savedOk'); } }
   function markDirty() { if (!dirty) { dirty = true; updSaveBtn(); } }
-  function manualSave(quiet) { saveProject(); LS.set('save.' + P.id, P); dirty = false; updSaveBtn(); if (!quiet) toast('💾 ' + t('savedOk')); }
+  function manualSave(quiet) { saveProject(); LS.set('save.' + P.id, P); dirty = false; updSaveBtn(); if (window.V32) window.V32.snapshot('manual'); if (!quiet) toast('💾 ' + t('savedOk')); }
   function discardChanges() { const s0 = LS.get('save.' + P.id, null); if (s0) { LS.set('p.' + P.id, s0); P = migrate(s0); } dirty = false; updSaveBtn(); renderAll(); }
   // Android back: close what's open first, step back through the app, ask before leaving
   let lastBack = 0;
@@ -371,8 +371,11 @@
       if (it) { selTablo = it.id; sel = rr.id; gesture = { type: 'tablo', s, r: rr, it, w0: w, ox: it.x, oy: it.y, before: snap(), moved: false }; drawPlan(); return; }
     }
     for (const rr of ceilView ? [] : [...P.rooms].reverse()) {
-      const f = [...(rr.furniture || [])].reverse().find(f => G.pointInPoly(w, D.furnCorners(f)));
-      if (f) { selFurn = f.id; sel = rr.id; gesture = { type: 'furn', s, r: rr, f, w0: w, ox: f.x, oy: f.y, before: snap(), moved: false }; drawPlan(); return; }
+      const under = [...(rr.furniture || [])].reverse().filter(f => G.pointInPoly(w, D.furnCorners(f)));
+      const f = under.find(f => f.id === selFurn) || under[0];
+      // first tap only selects; a piece moves only when it is already selected (no accidental moves while panning)
+      if (f && f.id !== selFurn) { selFurn = f.id; sel = rr.id; gesture = { type: 'pan', s, v: Object.assign({}, view), moved: false, selOnly: true }; drawPlan(); toast('✋ ' + esc(f.name) + ' — ' + t('dragToMove'), 1600); return; }
+      if (f) { sel = rr.id; gesture = { type: 'furn', s, r: rr, f, w0: w, ox: f.x, oy: f.y, before: snap(), moved: false }; drawPlan(); return; }
     }
     selFurn = null;
     const ho = hitOpening(w);
@@ -451,6 +454,7 @@
       else renderPlanUI();
     } else if (g.type === 'segTap') segSheet(g.seg);
     else if (g.type === 'pan' && !g.moved && g.tech) { if (window.ProUI) window.ProUI.techTap(g.tech, view); }
+    else if (g.type === 'pan' && !g.moved && g.selOnly) renderPlanUI();
     else if (g.type === 'pan' && !g.moved) { if ((sel || selOp) && mode === 'select') { sel = null; selOp = null; renderPlanUI(); } }
     else if (g.type === 'room') { if (g.moved) { pushBefore(g.before); saveProject(); } renderPlanUI(); }
     else if (g.type === 'corner') {
@@ -811,6 +815,12 @@
         ${tall.length ? `<p class="warn">⚠ ${t('hungTallOps')}: ${tall.map(o => t(o.kind) + ' ' + G.fmtNum(o.width) + '×' + G.fmtNum(o.height)).join(', ')}</p>` : ''}` : ''}
       <label class="sw"><input type="checkbox" data-hung="few" ${r.pro && r.pro.fewJoints ? 'checked' : ''}><span><b>▦ ${t('fewJoints')}</b><br><small class="muted">${t('fewJointsHint')}</small></span></label></div>`;
   }
+  // the user's own saved colours, usable for walls, ceiling, floor and marble/cladding
+  function myColors(path, cur) {
+    const L = S.myColors || [];
+    return `<div class="mycolors"><span class="muted small">🎨 ${t('myColorsT')}:</span>${L.map(x => `<button class="swatch ${x.c === cur ? 'on' : ''}" title="${esc(x.n || x.c)}" data-myc="${path}|${x.c}" style="background:${x.c}"></button>`).join('')}<button class="tb" data-mycadd="${path}" title="${t('addMyColor')}">＋</button>${L.length ? `<button class="tb" data-a="myColorsEdit" title="${t('manage')}">⚙</button>` : ''}</div>`;
+  }
+  function setPathDeep(obj, path, v) { const k = path.split('.'); let o = obj; for (let i = 0; i < k.length - 1; i++) o = o[k[i]] = o[k[i]] || {}; o[k[k.length - 1]] = v; }
   function betweenForm(r, sp) {
     const W = G.walls(r), mode = sp.betweenMode || 'all';
     return `<div class="betw"><label class="sw"><input type="checkbox" data-rp="lights.spots.betweenOn" data-type="bool" ${sp.betweenOn ? 'checked' : ''}><span><b>${t('betweenOn')}</b></span></label>
@@ -856,18 +866,23 @@
       ${patGrid('data-fpat', r.floor.photo ? '' : r.floor.pattern)}
       <div class="g2">${len(t('tileL'), 'floor.L', r.floor.L)}${len(t('tileW'), 'floor.W', r.floor.W)}
         <label class="fld"><span>${t('color')} (${t('plainOnly')})</span><input type="color" data-rp="floor.color" data-type="str" value="${esc(r.floor.color)}"></label></div>
+      ${myColors('floor.color', r.floor.color)}
       <div class="row"><button class="tb" data-a="floorPhoto">📷 ${t('tileFromPhoto')}</button>${r.floor.photo ? `<button class="tb" data-a="floorPhotoDel">✕ ${t('removePhoto')}</button>` : ''}<button class="tb" data-a="floorAll">⧉ ${t('applyAllRooms')}</button><button class="tb" data-a="floorToQty">∑ ${t('useInQty')}</button></div>
     </details>
     <details class="box" data-sec="colors" ${secOpen('colors')}><summary><b>🎨 ${t('colors')}</b> <span class="swatch-mini" style="background:${esc(r.wallColor)}"></span> <code>${esc(r.wallColor)}</code> ${esc(r.paintCode || '')}</summary>
       <div class="pal">${PAINTS.map(([c, n]) => `<button class="swatch ${c === r.wallColor ? 'on' : ''}" title="${n} ${c}" data-paint="${c}" style="background:${c}"></button>`).join('')}<input type="color" data-rp="wallColor" data-type="str" value="${esc(r.wallColor)}"></div>
+      ${myColors('wallColor', r.wallColor)}
       <div class="g2"><label class="fld"><span>${t('colorCode')}</span><input data-rp="wallColor" data-type="hex" value="${esc(r.wallColor)}"></label>
       <label class="fld"><span>${t('paintCode')}</span><input data-rp="paintCode" data-type="str" value="${esc(r.paintCode)}" placeholder="Jotun 1001 / National 7236"></label>
       <label class="fld"><span>${t('ceilColor')}</span><input type="color" data-rp="ceilColor" data-type="str" value="${esc(r.ceilColor || '#ffffff')}"></label></div>
+      ${myColors('ceilColor', r.ceilColor)}
     </details>
     <details class="box" data-sec="clad" ${secOpen('clad', cl.on)}><summary><b>🪨 ${t('cladding')}</b> ${cl.on ? '· ' + cl.walls.map((v, i) => v ? W[i].code : '').filter(Boolean).join(' ') : ''}</summary>
       ${chk('cladding.on', cl.on, '<b>' + t('claddingOn') + '</b>')}
       ${cl.on ? `<p class="muted small">${t('claddingWalls')}</p><div class="chips">${W.map((w, i) => `<button class="chip ${cl.walls[i] ? 'on' : ''}" data-clw="${i}">${w.code}</button>`).join('')}<button class="chip" data-clw="all">${t('all')}</button></div>
         ${patGrid('data-clpat', cl.libId ? '' : cl.pattern, p => !p.wood)}
+        <label class="fld"><span>${t('clColorT')}</span><input type="color" data-rp="cladding.color" data-type="str" value="${esc(cl.color || '#e8e2d8')}"></label>
+        ${myColors('cladding.color', cl.color)}
         ${(S.library.cladding || []).length ? `<div class="chips">${S.library.cladding.map(x => `<button class="chip ${cl.libId === x.id ? 'on' : ''}" data-cllib="${x.id}">${x.photo ? `<img class="fthumb" src="${x.photo}">` : ''}${esc(x.name)}</button>`).join('')}</div>` : ''}
         <div class="row"><button class="tb" data-a="cladPhoto">📷 ${t('claddingFromPhoto')}</button></div>
         <div class="g2">${len(t('panelH'), 'cladding.panelL', cl.panelL)}${len(t('panelW'), 'cladding.panelW', cl.panelW)}${len(t('fromH'), 'cladding.from', cl.from)}${len(t('toH') + ' (0 = ' + t('ceiling') + ')', 'cladding.to', cl.to)}
@@ -931,7 +946,7 @@
         <p class="calcinfo">${t('magTrack')}: <b>${G.fmtNum(M.total / 100)} m</b> · ${t('mod_spot')} ${cnt('spot')} · ${t('mod_linear')} ${cnt('linear')} · ${t('mod_grille')} ${cnt('grille')} · <b>${G.fmtNum(wt, 0)} W</b> · ${t('mag48')}: ${Math.max(1, Math.ceil(wt / 160))} × 200W</p>`; })() : ''}
     </details>
     <details class="box" data-sec="elec" ${secOpen('elec', r.sockets.length > 0)}><summary><b>🔌 ${t('electric')}</b> ${r.sockets.length ? '· ' + r.sockets.length : ''}</summary>
-      ${r.sockets.map(so => `<div class="op"><b class="code elc">${esc(so.code)}</b><span>${t('el_' + so.kind)}</span><span class="muted">${W[so.wall] ? W[so.wall].code : ''} · →${G.fmtNum(so.right)} · ↑${G.fmtNum(so.z)}</span><span class="grow"></span>
+      ${r.sockets.map(so => `<div class="op"><b class="code elc">${esc(so.code)}</b><span>${t('el_' + so.kind)}${socketSummary(so) ? `<br><small class="muted">${esc(socketSummary(so))}</small>` : ''}</span><span class="muted">${W[so.wall] ? W[so.wall].code : ''} · →${G.fmtNum(so.right)} · ↑${G.fmtNum(so.z)}</span><span class="grow"></span>
         <button class="tb" data-a="editSock" data-s="${so.id}">✎</button><button class="tb danger" data-a="delSock" data-s="${so.id}">🗑</button></div>`).join('')}
       <div class="row"><button class="tb pri" data-a="addSock">＋ ${t('addSocket')}</button></div>
     </details>
@@ -1135,17 +1150,44 @@
       <label class="fld"><span>${t('wall')}</span><select id="soW">${W.map((w, i) => `<option value="${i}" ${i === cur.wall ? 'selected' : ''}>${w.code} — ${fmtL(w.length)}</option>`).join('')}</select></label>
       <div class="g2">${lenField(t('fromRight'), cur.right, 'id="soR"')}${lenField(t('heightFloor'), cur.z, 'id="soZ"')}</div>
       <div class="row">${[30, 110, 120, 220].map(h => `<button class="chip" data-hz="${h}">↑${h}</button>`).join('')}</div>
+      <div id="soX">${socketDetail(cur)}</div>
       <div class="g2">${numField(t('loadW') + ' (W)', cur.load != null ? cur.load : '', 'id="soL" placeholder="' + ((window.Pro && Pro.LOADS[cur.kind]) || 0) + '"')}<label class="chk inl"><input type="checkbox" id="soD" ${cur.dedicated ? 'checked' : ''}> ${t('dedicatedLine')}</label></div>
       <div class="row end">${editing ? '<button class="btn danger" id="soDel">🗑</button>' : ''}<button class="btn" data-close>${t('cancel')}</button><button class="btn pri" id="soOk">${t('save')}</button></div>`, (b, close) => {
-      $$('[data-sk]', b).forEach(x => x.onclick = () => { cur.kind = x.dataset.sk; $$('[data-sk]', b).forEach(y => y.classList.toggle('on', y === x)); if (!editing && x.dataset.sk.startsWith('switch')) $('#soZ', b).value = 120; const L = $('#soL', b); if (L && window.Pro) L.placeholder = Pro.LOADS[x.dataset.sk] || 0; });
+      const readX = () => { const X = $('#soX', b); if (!X) return; $$('[data-sx]', X).forEach(i => { const k = i.dataset.sx; cur[k] = i.type === 'checkbox' ? i.checked : i.type === 'number' ? Math.max(0, Math.round(+i.value || 0)) : i.value; }); cur.ctrl = $$('[data-sc2]', X).map(i => i.value); };
+      const bindX = () => { const X = $('#soX', b); $$('[data-sx]', X).forEach(i => i.onchange = () => { readX(); if (i.dataset.sx === 'gangs') { X.innerHTML = socketDetail(cur); bindX(); } }); $$('[data-sc2]', X).forEach(i => i.onchange = readX); };
+      bindX();
+      $$('[data-sk]', b).forEach(x => x.onclick = () => { readX(); cur.kind = x.dataset.sk; if (x.dataset.sk === 'switch2' && !(cur.gangs > 1)) cur.gangs = 2; if (x.dataset.sk === 'socket2' && !(cur.outlets > 1)) cur.outlets = 2; $('#soX', b).innerHTML = socketDetail(cur); bindX(); $$('[data-sk]', b).forEach(y => y.classList.toggle('on', y === x)); if (!editing && x.dataset.sk.startsWith('switch')) $('#soZ', b).value = 120; const L = $('#soL', b); if (L && window.Pro) L.placeholder = Pro.LOADS[x.dataset.sk] || 0; });
       $$('[data-hz]', b).forEach(x => x.onclick = () => { $('#soZ', b).value = x.dataset.hz; });
       const del = $('#soDel', b); if (del) del.onclick = () => { close(); commit(() => { r.sockets = r.sockets.filter(x => x.id !== so.id); renumberSockets(r); }); };
       $('#soOk', b).onclick = () => {
         const wi = +$('#soW', b).value, R = parse($('#soR', b).value), Z = parse($('#soZ', b).value);
         if (!(R >= 0 && R <= W[wi].length && Z >= 0 && Z <= r.height)) { toast(t('invalid')); return; }
-        const Lv = $('#soL', b).value.trim(); close(); commit(() => { Object.assign(cur, { wall: wi, right: R, z: Z, load: Lv === '' ? null : +Lv, dedicated: $('#soD', b).checked }); const i = r.sockets.findIndex(x => x.id === cur.id); if (i >= 0) r.sockets[i] = cur; else r.sockets.push(cur); renumberSockets(r); });
+        readX(); const Lv = $('#soL', b).value.trim(); close(); commit(() => { Object.assign(cur, { wall: wi, right: R, z: Z, load: Lv === '' ? null : +Lv, dedicated: $('#soD', b).checked }); const i = r.sockets.findIndex(x => x.id === cur.id); if (i >= 0) r.sockets[i] = cur; else r.sockets.push(cur); renumberSockets(r); });
       };
     });
+  }
+  // what a switch controls, how many buttons, how many outlets, USB, outdoor…
+  const SW_CTRL = ['spots', 'hidden', 'profile', 'magnetic', 'chandelier', 'ceilingLight', 'wallLight', 'fan', 'outdoorLight', 'heater', 'bell', 'other'];
+  function socketDetail(so) {
+    const isSw = String(so.kind).startsWith('switch'), isSock = ['socket', 'socket2', 'usb', 'power3'].includes(so.kind);
+    const n = (x, lab, max, v) => `<label class="fld"><span>${lab}</span><input type="number" min="0" max="${max}" data-sx="${x}" value="${v}"></label>`;
+    const ck2 = (x, lab) => `<label class="sw"><input type="checkbox" data-sx="${x}" ${so[x] ? 'checked' : ''}><span>${lab}</span></label>`;
+    let h = '';
+    if (isSw) {
+      const g = Math.max(1, so.gangs || (so.kind === 'switch2' ? 2 : 1)), c = so.ctrl || [];
+      h += `<div class="g2">${n('gangs', t('gangsN'), 6, g)}<label class="fld"><span>${t('swTypeT')}</span><select data-sx="swType">${['normal', 'twoWay', 'dimmer', 'smart', 'bell'].map(k => `<option value="${k}" ${so.swType === k ? 'selected' : ''}>${t('swt_' + k)}</option>`).join('')}</select></label></div>
+        <div class="seclist">${Array.from({ length: g }, (_, i) => `<div class="secrow"><b>${i + 1}</b><select data-sc2="${i}">${SW_CTRL.map(k => `<option value="${k}" ${(c[i] || (i === 0 ? 'spots' : i === 1 ? 'hidden' : 'chandelier')) === k ? 'selected' : ''}>${t('ctl_' + k)}</option>`).join('')}</select></div>`).join('')}</div>`;
+    }
+    if (isSock) h += `<div class="g3x">${n('outlets', t('outletsN'), 6, so.outlets || (so.kind === 'socket2' ? 2 : 1))}${n('usbA', 'USB-A', 4, so.usbA || 0)}${n('usbC', 'USB-C', 4, so.usbC || 0)}</div>
+      <label class="fld"><span>${t('sockTypeT')}</span><select data-sx="plug">${['uk', 'schuko', 'universal', 'us'].map(k => `<option value="${k}" ${(so.plug || 'uk') === k ? 'selected' : ''}>${t('plug_' + k)}</option>`).join('')}</select></label>${ck2('withSwitch', t('sockWithSwitch'))}`;
+    h += ck2('outdoor', '🌧 ' + t('outdoorIP')) + `<label class="fld"><span>${t('noteT')}</span><input data-sx="note" value="${esc(so.note || '')}" placeholder="${t('elNotePh')}"></label>`;
+    return h;
+  }
+  function socketSummary(so) {
+    const p = [];
+    if (String(so.kind).startsWith('switch')) { const g = so.gangs || (so.kind === 'switch2' ? 2 : 1); p.push(g + ' ' + t('gangsW')); if (so.ctrl && so.ctrl.length) p.push(so.ctrl.slice(0, g).map(k => t('ctl_' + k)).join(' / ')); if (so.swType && so.swType !== 'normal') p.push(t('swt_' + so.swType)); }
+    if (so.outlets > 1) p.push(so.outlets + ' ' + t('outletsW')); if (so.usbA || so.usbC) p.push('USB ' + [so.usbA ? so.usbA + 'A' : '', so.usbC ? so.usbC + 'C' : ''].filter(Boolean).join('+')); if (so.outdoor) p.push('IP65'); if (so.note) p.push(so.note);
+    return p.join(' · ');
   }
   const EL_ICON = { socket: '⏚', socket2: '⏚⏚', switch: '⏻', switch2: '⏻⏻', tvPoint: '📺', netPoint: '🌐', acPoint: '❄', usb: '⇌', heaterPoint: '♨', ovenPoint: '🍳', washerPoint: '🧺', power3: '⚡' };
   function renumberSockets(r) { const k = {}; for (const so of r.sockets) { const p = so.kind.startsWith('switch') ? 'SW' : so.kind === 'tvPoint' ? 'TV' : so.kind === 'netPoint' ? 'NET' : so.kind === 'acPoint' ? 'AC' : so.kind === 'heaterPoint' ? 'WH' : so.kind === 'ovenPoint' ? 'OV' : so.kind === 'washerPoint' ? 'WM' : so.kind === 'power3' ? 'PW' : so.kind === 'usb' ? 'USB' : 'P'; k[p] = (k[p] || 0) + 1; so.code = p + k[p]; } }
@@ -1298,13 +1340,26 @@
     return `${sec('mat', ['wood', 'gypsum'], t('bodyMat'))}
       ${o.mat === 'gypsum' ? `<p class="muted small">🧱 ${t('gypBuiltHint')}</p>${num('T', t('sideT'), 20)}` : ''}
       <div class="g2">${num('sections', t('sectionsN') + ' (0 = ' + t('auto') + ': ' + n + ')', 8)}${num('shelves', t('shelvesPerSec'), 12)}</div>
-      <label class="fld"><span>${t('secLayout')}</span><div class="seclist">${kinds.map((k, i) => `<div class="secrow"><b>${i + 1}</b><select data-sk="${i}">${['shelves', 'hang', 'drawers', 'open', 'tv'].map(v => `<option value="${v}" ${k === v ? 'selected' : ''}>${t('sk_' + v)}</option>`).join('')}</select></div>`).join('')}</div></label>
+      <label class="fld"><span>${t('secLayout')}</span><div class="seclist">${kinds.map((k, i) => `<div class="secrow"><b>${i + 1}</b><select data-sk="${i}">${['shelves', 'hang', 'hang2', 'hangShelves', 'drawersHang', 'drawersShelves', 'drawers', 'open', 'tv'].map(v => `<option value="${v}" ${k === v ? 'selected' : ''}>${t('sk_' + v)}</option>`).join('')}</select></div>`).join('')}</div></label>
       ${sec('shelfMat', ['wood', 'gypsum', 'glass'], t('shelfMatT'))}
       ${num('drawers', t('drawersN'), 10)}
       ${sec('doorType', ['hinged', 'sliding', 'accordion', 'curtain', 'none'], t('doorsType'))}
       ${num('doors', t('doorsN') + ' (0 = ' + t('auto') + ')', 12)}
       ${ck('led', '💡 ' + t('ledInside'))}${ck('ledShelves', '💡 ' + t('ledShelves'))}
-      ${sec('ledColor', ['warm', 'neutral', 'cool'], t('ledColorT'))}`;
+      ${sec('ledColor', ['warm', 'neutral', 'cool'], t('ledColorT'))}
+      ${builtSummary(f, o)}`;
+  }
+  // what this one unit needs, from its real size
+  function builtSummary(f, o) {
+    if (!window.Pro || !Pro.builtTakeoff) return '';
+    const B = Pro.builtTakeoff(Object.assign({}, f, { opt: o })), g = P.calc.gypsum, bL = g.boardL || 240, bW = g.boardW || 120, bar = (g.omega && g.omega.bar) || 300;
+    const rows = [];
+    if (B.gyp) rows.push([t('builtInBoards'), Math.ceil(B.area * 1.12 * 1e4 / (bL * bW)) + ' × ' + bL + '×' + bW, G.fmtNum(B.area, 2) + ' m²'], [t('builtInFrame'), Math.ceil(B.frame * 1.05 / bar) + ' × ' + bar + ' cm', G.fmtNum(B.frame / 100, 1) + ' m'], [t('cornerBead'), Math.ceil(B.bead * 1.05 / 300) + ' × 300 cm', G.fmtNum(B.bead / 100, 1) + ' m'], [t('screwsGypsum'), Math.ceil(B.area * 1e4 / (bL * bW) * 25) + ' ' + t('u_pc'), '']);
+    if (B.shelves) rows.push([t('shelvesW') + ' (' + t('shelfMat_' + (B.shelfMat || 'wood')) + ')', B.shelves + ' × ' + Math.round(B.sw) + '×' + Math.round(f.d - 3), B.shelfMat === 'wood' ? '18 mm' : B.shelfMat === 'glass' ? '8 mm' : '']);
+    if (B.rods) rows.push([t('railsW'), B.rods + ' × ' + Math.round(B.sw) + ' cm', '']);
+    if (B.led) rows.push([t('furnLed'), G.fmtNum(B.led / 100, 2) + ' m', '']);
+    if (B.doorArea) rows.push([t('doorsType') + ': ' + t('doorType_' + B.doorType), G.fmtNum(B.doorArea, 2) + ' m²', '']);
+    return `<div class="mcard"><h4>🧾 ${t('unitNeeds')}</h4><table class="res"><tbody>${rows.map(r => `<tr><td>${r[0]}</td><td class="num" dir="ltr">${r[1]}</td><td class="num muted small">${r[2]}</td></tr>`).join('')}</tbody></table>${B.gyp ? `<p class="muted small">${t('gypThick')}: ${(g.thick || 12.5)} mm · ${t('sideT')}: ${o.T || 10} cm</p>` : ''}</div>`;
   }
   function autoSections(f, o) { return Math.max(1, Math.round(f.w / (f.type === 'wardrobe' ? 80 : 90))); }
   function secKindsOf(f, o, n) { const a = String(o.secKinds || '').split(',').filter(Boolean); return Array.from({ length: n }, (_, i) => a[i] || (f.type === 'wardrobe' ? (i === 0 ? 'hang' : i === n - 1 && n > 2 ? 'drawers' : i % 2 ? 'shelves' : 'hang') : f.type === 'tvUnit' ? (i === Math.floor(n / 2) ? 'tv' : 'shelves') : 'shelves')); }
@@ -1363,14 +1418,14 @@
       $$('[data-fw]', b).forEach(x => x.onclick = () => { wi = +x.dataset.fw; $$('[data-fw]', b).forEach(y => y.classList.toggle('on', y === x)); wallInfo(); });
       const topUpd = () => { const z = parse($('#fuZ', b).value) || 0, top = parse($('#fuTopH', b).value); $('#fuToC', b).value = G.fmtNum(r.height - top); if (top <= z) $('#fuToC', b).value = '⚠'; void z; };
       ['#fuZ', '#fuTopH'].forEach(q => $(q, b).addEventListener('input', topUpd));
-      $$('[data-fo]', b).forEach(i => i.onchange = () => { opt[i.dataset.fo] = i.type === 'checkbox' ? i.checked : Math.max(0, Math.round(+i.value || 0)); if (BUILT.includes(f.type) && ['sections', 'mat'].includes(i.dataset.fo)) refreshOpts(); });
-      $$('[data-sk]', b).forEach(i => i.onchange = () => { const n = opt.sections || autoSections(f, opt), k = secKindsOf(f, opt, n); k[+i.dataset.sk] = i.value; opt.secKinds = k.join(','); });
+      $$('[data-fo]', b).forEach(i => i.onchange = () => { opt[i.dataset.fo] = i.type === 'checkbox' ? i.checked : Math.max(0, Math.round(+i.value || 0)); if (BUILT.includes(f.type)) refreshOpts(); });
+      $$('[data-sk]', b).forEach(i => i.onchange = () => { const n = opt.sections || autoSections(f, opt), k = secKindsOf(f, opt, n); k[+i.dataset.sk] = i.value; opt.secKinds = k.join(','); if (BUILT.includes(f.type)) refreshOpts(); });
       const refreshOpts = () => { const box = $('#fuOpts', b); if (!box) return; box.innerHTML = furnOptsForm(Object.assign({}, f, { opt })); bindOpts(); };
       const bindOpts = () => { const box = $('#fuOpts', b); if (!box) return;
-        $$('[data-fo]', box).forEach(i => i.onchange = () => { opt[i.dataset.fo] = i.type === 'checkbox' ? i.checked : Math.max(0, Math.round(+i.value || 0)); if (['sections'].includes(i.dataset.fo)) refreshOpts(); });
-        $$('[data-sk]', box).forEach(i => i.onchange = () => { const n = opt.sections || autoSections(f, opt), k = secKindsOf(f, opt, n); k[+i.dataset.sk] = i.value; opt.secKinds = k.join(','); });
-        $$('[data-fos]', box).forEach(sg => $$('button', sg).forEach(x => x.onclick = () => { opt[sg.dataset.fos] = x.dataset.v; $$('button', sg).forEach(y => y.classList.toggle('on', y === x)); if (sg.dataset.fos === 'mat') refreshOpts(); })); };
-      $$('[data-fos]', b).forEach(sg => $$('button', sg).forEach(x => x.onclick = () => { opt[sg.dataset.fos] = x.dataset.v; $$('button', sg).forEach(y => y.classList.toggle('on', y === x)); if (sg.dataset.fos === 'mat' && BUILT.includes(f.type)) refreshOpts(); }));
+        $$('[data-fo]', box).forEach(i => i.onchange = () => { opt[i.dataset.fo] = i.type === 'checkbox' ? i.checked : Math.max(0, Math.round(+i.value || 0)); refreshOpts(); });
+        $$('[data-sk]', box).forEach(i => i.onchange = () => { const n = opt.sections || autoSections(f, opt), k = secKindsOf(f, opt, n); k[+i.dataset.sk] = i.value; opt.secKinds = k.join(','); refreshOpts(); });
+        $$('[data-fos]', box).forEach(sg => $$('button', sg).forEach(x => x.onclick = () => { opt[sg.dataset.fos] = x.dataset.v; refreshOpts(); })); };
+      $$('[data-fos]', b).forEach(sg => $$('button', sg).forEach(x => x.onclick = () => { opt[sg.dataset.fos] = x.dataset.v; $$('button', sg).forEach(y => y.classList.toggle('on', y === x)); if (BUILT.includes(f.type)) refreshOpts(); }));
       const cb = $('#fuCarp', b); if (cb) cb.onclick = () => { close(); const d0 = (S.library.designs || []).find(x => x.id === f.design.id); if (!d0) { S.library.designs = S.library.designs || []; S.library.designs.unshift(clone(f.design)); } carpView = f.design.id; go('carp'); };
       $('#fuC', b).oninput = e => { $('#fuCx', b).textContent = e.target.value; };
       $$('#stShape button', b).forEach(x => x.onclick = () => $$('#stShape button', b).forEach(y => y.classList.toggle('on', y === x)));
@@ -2092,6 +2147,7 @@
       ${qSub('gypsum.screws', t('screws'), qNum(t('perM2pcs'), 'gypsum.screws.rate') + qNum(t('boxPcs'), 'gypsum.screws.box') + qPrice('gypsum.screws.price', 'u_box'))}
       ${qSub('gypsum.tape', t('tape'), qNum(t('mPerM2'), 'gypsum.tape.rate') + qNum(t('rollM'), 'gypsum.tape.roll') + qPrice('gypsum.tape.price', 'u_roll'))}
       ${qSub('gypsum.compound', t('compound'), qNum(t('kgPerM2'), 'gypsum.compound.rate') + qNum(t('bag'), 'gypsum.compound.bag') + qPrice('gypsum.compound.price', 'u_bag'))}
+      <div class="g2"><label class="fld"><span>${t('gypThick')}</span><select data-q="gypsum.thick" data-num>${[9.5, 12.5, 15, 18].map(v => `<option value="${v}" ${(+c.gypsum.thick || 12.5) === v ? 'selected' : ''}>${v} mm</option>`).join('')}</select></label><label class="fld"><span>${t('woodThick')}</span><select data-q="gypsum.builtIn.woodT" data-num>${[16, 18, 25].map(v => `<option value="${v}" ${(+(c.gypsum.builtIn || {}).woodT || 18) === v ? 'selected' : ''}>${v} mm</option>`).join('')}</select></label></div>
       <h4>🧱 ${t('builtInT')}</h4><p class="muted small">${t('builtInQHint')}</p><div class="g2">${numField(t('cornerBead') + ' (' + S.currency + '/' + t('u_bar') + ')', (c.gypsum.builtIn || {}).beadPrice || 0, 'data-q="gypsum.builtIn.beadPrice"', { cls: 'price' })}${numField(t('woodShelves') + ' (' + S.currency + '/' + t('u_pc') + ')', (c.gypsum.builtIn || {}).shelfPrice || 0, 'data-q="gypsum.builtIn.shelfPrice"', { cls: 'price' })}</div>
       ${c.gypsum.detailed ? '' : qSub('gypsum.hangers', t('hangers'), qNum(t('perM2pcs'), 'gypsum.hangers.rate') + qPrice('gypsum.hangers.price', 'u_pc'))}
       <div class="row"><button class="tb" data-a="openLib" data-lib="boards">📚 ${t('fromLibrary')}</button></div>
@@ -2295,7 +2351,7 @@
       <div class="chips" id="sTypes">${typesHtml()}</div>
       <div class="row"><input id="sTypeIn" class="grow" placeholder="${t('typeName')}"><button class="btn" id="sTypeAdd">＋ ${t('addType')}</button></div>
       <div class="row end"><button class="btn" data-close>${t('cancel')}</button><button class="btn pri" id="sOk">${t('save')}</button></div>
-      <p class="muted center">MHM Plan v3.5.0</p>`, (b, close) => {
+      <p class="muted center">MHM Plan v3.6.0</p>`, (b, close) => {
       let col = S.colColor; const types = clone(S.types || []);
       const setCol = c => { col = c; $('#sColC', b).value = c; $$('.swatch', b).forEach(x => x.classList.toggle('on', x.dataset.c === c)); };
       $$('.swatch', b).forEach(x => x.onclick = () => setCol(x.dataset.c));
@@ -2321,7 +2377,7 @@
     const list = () => index.slice().sort((a, b) => b.updated - a.updated).map(p => `<div class="proj ${p.id === P.id ? 'cur' : ''}"><button class="pname" data-p="open" data-id="${p.id}"><b>${esc(p.name)}</b><small>${p.status ? `<span class="stag st-${p.status}">${t('st_' + p.status)}</span> ` : ''}${p.client ? esc(p.client) + ' · ' : ''}${new Date(p.updated).toLocaleString()}</small></button>
       <button class="tb" data-p="rename" data-id="${p.id}">✎</button><button class="tb" data-p="dup" data-id="${p.id}">⧉</button><button class="tb danger" data-p="del" data-id="${p.id}">🗑</button></div>`).join('');
     sheet(t('projects'), `<div class="row"><button class="btn pri" data-p="new">＋ ${t('newProject')}</button><button class="btn" data-p="export">⬇ ${t('exportJson')}</button>
-      <label class="btn">⬆ ${t('importJson')}<input type="file" accept=".json,.mhmplan,application/json" id="impF" hidden></label><button class="btn pri" id="bakB">🛟 ${t('backupT')}</button><button class="btn" data-a="syncSheet">☁ ${t('syncT')}</button><button class="btn" data-a="savePath">📁 ${t('spT')}</button></div><div id="plist">${list()}</div>`, (b, close) => {
+      <label class="btn">⬆ ${t('importJson')}<input type="file" accept=".json,.mhmplan,application/json" id="impF" hidden></label><button class="btn pri" id="bakB">🛟 ${t('backupT')}</button><button class="btn" data-a="syncSheet">☁ ${t('syncT')}</button><button class="btn" data-a="savePath">📁 ${t('spT')}</button><button class="btn" data-a="versions">📜 ${t('versionsT')}</button></div><div id="plist">${list()}</div>`, (b, close) => {
       b.addEventListener('click', e => {
         const el = e.target.closest('[data-p]'); if (!el) return; const id = el.dataset.id, a = el.dataset.p;
         if (a === 'new') { ask(t('newProject'), t('project'), t('untitled'), name => { const np = newProject(name); LS.set('p.' + np.id, np); index.unshift({ id: np.id, name: np.name, updated: np.updated }); LS.set('index', index); loadProject(np.id); close(); go('plan'); }); }
@@ -2334,7 +2390,7 @@
       $('#bakB', b).onclick = () => { close(); backupSheet(); };
       $('#impF', b).onchange = async e => {
         const f = e.target.files[0]; if (!f) return;
-        try { const raw = JSON.parse(await f.text()); if (raw && raw.kind === 'backup') { restoreBackup(raw, 'merge'); close(); toast('✓ ' + t('restored')); return; } const asNew = () => { const p = migrate(raw); p.id = uid(); p.updated = Date.now(); LS.set('p.' + p.id, p); index.unshift({ id: p.id, name: p.name, updated: p.updated }); LS.set('index', index); loadProject(p.id); toast(t('imported')); close(); go('plan'); }; if (window.V32 && raw && raw.rooms) { close(); window.V32.importSheet(raw, asNew); } else asNew(); }
+        try { const raw = JSON.parse(await f.text()); if (raw && raw.kind === 'backup') { restoreBackup(raw, 'merge'); close(); toast('✓ ' + t('restored')); return; } const asNew = () => { const p = migrate(raw); p.id = uid(); p.updated = Date.now(); LS.set('p.' + p.id, p); index.unshift({ id: p.id, name: p.name, updated: p.updated }); LS.set('index', index); loadProject(p.id); toast(t('imported')); close(); go('plan'); if (window.V32) setTimeout(() => window.V32.importSummary(P.rooms), 400); }; if (window.V32 && raw && raw.rooms) { close(); window.V32.importSheet(raw, asNew); } else asNew(); }
         catch (err) { toast(t('invalid')); }
       };
     });
@@ -2393,6 +2449,9 @@
         case 'editTablo': { const rr = room(roomView); tabloSheet(rr, rr.ceilItems.find(x => x.id === a.dataset.t)); break; }
         case 'dupTablo': { const rr = room(roomView); commit(() => { const it = rr.ceilItems.find(x => x.id === a.dataset.t); rr.ceilItems.push(Object.assign(clone(it), { id: uid(), x: it.x + 30, y: it.y - 30 })); }); break; }
         case 'delTablo': { const rr = room(roomView); commit(() => { rr.ceilItems = rr.ceilItems.filter(x => x.id !== a.dataset.t); }); break; }
+        case 'myColorsEdit': sheet('🎨 ' + t('myColorsT'), `<div id="mcL"></div>`, (b) => { const draw = () => { $('#mcL', b).innerHTML = (S.myColors || []).map((x, i) => `<div class="op"><span class="swatch-mini" style="background:${x.c}"></span><b>${esc(x.n || '')}</b><code>${x.c}</code><span class="grow"></span><button class="tb" data-mcr="${i}">✎</button><button class="tb" data-mcd="${i}">🗑</button></div>`).join('') || '<p class="muted">—</p>';
+            $$('[data-mcd]', b).forEach(y => y.onclick = () => { S.myColors.splice(+y.dataset.mcd, 1); LS.set('settings', S); draw(); renderAll(); });
+            $$('[data-mcr]', b).forEach(y => y.onclick = () => { const x = S.myColors[+y.dataset.mcr], n = prompt(t('colorNameAsk'), x.n || ''); if (n != null) { x.n = n.trim(); LS.set('settings', S); draw(); } }); }; draw(); }); break;
         case 'hideFurn': { const rr = room(roomView); commit(() => { const f = rr.furniture.find(f => f.id === a.dataset.f); f.hidden = !f.hidden; }); break; }
         case 'v3corner': if (window.View3D) { window.View3D.gotoCorner(+a.dataset.d); } break;
         case 'editFurn': { const rr = room(roomView); furnSheet(rr, rr.furniture.find(f => f.id === a.dataset.f)); break; }
@@ -2458,6 +2517,11 @@
       const ptp = e.target.closest('[data-ptype]'); if (ptp) { commit(() => { rv.lights.profile.type = ptp.dataset.ptype; rv.lights.profile.on = true; }); return; }
       const pf = e.target.closest('[data-prof]'); if (pf) { commit(() => { rv.lights.strip.profile = pf.dataset.prof; }); if (pf.dataset.prof === 'custom' && !(rv.lights.strip.custom || []).length) drawProfileSheet(rv); return; }
     }
+    const myc = e.target.closest('[data-myc]'); if (myc && roomView) { const [pth, c] = myc.dataset.myc.split('|'); const rr = room(roomView); commit(() => { setPathDeep(rr, pth, c); if (pth === 'cladding.color' && rr.cladding.libId) rr.cladding.libId = ''; if (pth === 'floor.color' && !rr.floor.photo && rr.floor.pattern !== 'plain' && confirm(t('plainAsk'))) rr.floor.pattern = 'plain'; }); return; }
+    const mya = e.target.closest('[data-mycadd]'); if (mya && roomView) { const rr = room(roomView), pth = mya.dataset.mycadd, cur = pth.split('.').reduce((o, k) => o && o[k], rr) || '#ffffff';
+      const picker = document.createElement('input'); picker.type = 'color'; picker.value = /^#[0-9a-f]{6}$/i.test(cur) ? cur : '#ffffff';
+      picker.onchange = () => { const n = prompt(t('colorNameAsk'), '') ; S.myColors = (S.myColors || []).filter(x => x.c !== picker.value).concat([{ c: picker.value, n: (n || '').trim() }]); LS.set('settings', S); commit(() => setPathDeep(rr, pth, picker.value)); };
+      picker.click(); return; }
     const pt = e.target.closest('[data-paint]'); if (pt && roomView) { const rr = room(roomView); commit(() => { rr.wallColor = pt.dataset.paint; }); return; }
     const rsg = e.target.closest('[data-rseg] button'); if (rsg && roomView) { const rr = room(roomView); commit(() => setPath(rr, rsg.parentElement.dataset.rseg, rsg.dataset.v)); return; }
     const v3m = e.target.closest('[data-v3m]'); if (v3m) { v3Mode = v3m.dataset.v3m; render3D(); return; }
@@ -2539,7 +2603,7 @@
   // internals for the pro module (quotes, site tools, variants, photos…)
   window.AppCtx = { get tab() { return tab; }, get P() { return P; }, get S() { return S; }, get roomView() { return roomView; }, get sel() { return sel; }, get index() { return index; }, get ceilView() { return ceilView; },
     t, $, $$, esc, uid, clone, sheet, toast, commit, room, ensureRoom, renderAll, saveProject, LS, lenField, numField, parse, showVal, fmtL, go, typeLabel, saveOrShare, shareFile, saveFile, pickPhoto, thumb, avgColor, stamp, migrate, loadProject, orderedOpenings, codesFor, Q, D, G, isNative,
-    undo: () => undo(), redo: () => redo(), canUndo: () => undoStack.length > 0, canRedo: () => redoStack.length > 0, newRoomFromCorners: corners => roomForm(null, { corners }), wallPlace, freeSpot, hitsOther, quadsOverlap, solidFurn, FURN_PRESETS, FURN_OPT_DEF, STAIR_PRESET, resultsTable: (res, c) => resultsTable(res, c), money: v => money(v), makeBackup, restoreBackup, manualSave, furnSheet: (r, f) => furnSheet(r, f), get selFurn() { return selFurn; } };
+    undo: () => undo(), redo: () => redo(), canUndo: () => undoStack.length > 0, canRedo: () => redoStack.length > 0, newRoomFromCorners: corners => roomForm(null, { corners }), get dirty() { return dirty; }, setClean: () => { dirty = false; updSaveBtn(); }, wallPlace, freeSpot, hitsOther, quadsOverlap, solidFurn, FURN_PRESETS, FURN_OPT_DEF, STAIR_PRESET, resultsTable: (res, c) => resultsTable(res, c), money: v => money(v), makeBackup, restoreBackup, manualSave, furnSheet: (r, f) => furnSheet(r, f), get selFurn() { return selFurn; } };
   window.App = { customVeneers: () => (S.library.veneers || []), orderedOpenings, codesFor, typeLabel, clampFurnId: (fid, x, y) => { for (const r of P.rooms) { const f = (r.furniture || []).find(q => q.id === fid); if (f) return clampFurn(r, f, x, y); } return { x, y }; }, _dbg: () => ({ drawHits, hits, view, drawPts }) };
   function boot() {
     try { const AppP = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.App; if (AppP && AppP.addListener) AppP.addListener('backButton', onBack); } catch (e) { /* no back button */ }

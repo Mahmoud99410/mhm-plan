@@ -258,6 +258,54 @@
       };
     });
   }
+  // ---- versions: every manual save, every project open and every 10 minutes of work keep a copy you can go back to ----
+  const IDB = () => new Promise((res, rej) => { const q = indexedDB.open('mhm-versions', 1); q.onupgradeneeded = () => q.result.createObjectStore('v', { keyPath: 'k' }); q.onsuccess = () => res(q.result); q.onerror = () => rej(q.error); });
+  async function vList(pid) { const db = await IDB(); return new Promise(res => { const out = [], tx = db.transaction('v').objectStore('v').openCursor(); tx.onsuccess = e => { const c = e.target.result; if (!c) { res(out.sort((a, b) => b.t - a.t)); return; } if (c.value.pid === pid) out.push(c.value); c.continue(); }; tx.onerror = () => res(out); }); }
+  async function vPut(v) { const db = await IDB(); return new Promise(res => { const tx = db.transaction('v', 'readwrite'); tx.objectStore('v').put(v); tx.oncomplete = () => res(true); tx.onerror = () => res(false); }); }
+  async function vDel(k) { const db = await IDB(); return new Promise(res => { const tx = db.transaction('v', 'readwrite'); tx.objectStore('v').delete(k); tx.oncomplete = () => res(true); tx.onerror = () => res(false); }); }
+  let lastSnap = 0, lastHash = '';
+  async function snapshot(kind) {
+    try { const C = A(), P = C.P; if (!P) return; const data = JSON.stringify(P), h = hashOf(P); if (h === lastHash && kind !== 'manual' && kind !== 'before') return; lastHash = h; lastSnap = Date.now();
+      await vPut({ k: P.id + ':' + Date.now(), pid: P.id, t: Date.now(), kind, name: P.name, rooms: P.rooms.length, data });
+      const L = await vList(P.id), keep = { manual: 20, auto: 12, open: 6, before: 6 }, seen = {};
+      for (const v of L) { seen[v.kind] = (seen[v.kind] || 0) + 1; if (seen[v.kind] > (keep[v.kind] || 10)) await vDel(v.k); }
+    } catch (e) { /* storage not available */ }
+  }
+  root.addEventListener('mhm:saved', () => { if (Date.now() - lastSnap > 10 * 60000) snapshot('auto'); });
+  setTimeout(() => snapshot('open'), 2500);
+  async function versionsSheet() {
+    const C = A(), P = C.P, L = await vList(P.id), last = C.LS.get('save.' + P.id, null);
+    C.sheet('📜 ' + t('versionsT') + ' — ' + esc(P.name), `<p class="muted small">${t('versionsIntro')}</p>
+      ${last ? `<button class="dest best" id="vLast"><span>↩</span><div><b>${t('backToSave')}</b><small>${t('backToSaveHint')}</small></div></button>` : ''}
+      <table class="res"><tbody>${L.map((v, i) => `<tr><td>${{ manual: '💾', auto: '⏱', open: '📂', before: '🛟' }[v.kind] || '•'} <b>${new Date(v.t).toLocaleString()}</b><br><small class="muted">${t('vk_' + v.kind)} · ${v.rooms} ${t('rooms')} · ${Math.round(v.data.length / 1024)} KB</small></td><td><button class="tb pri" data-vr="${i}">↩ ${t('restoreW')}</button></td></tr>`).join('') || `<tr><td class="muted">—</td></tr>`}</tbody></table>`, (b, close) => {
+      const restore = async data => { await snapshot('before'); const p = C.migrate(JSON.parse(typeof data === 'string' ? data : JSON.stringify(data))); p.id = P.id; C.LS.set('p.' + p.id, p); C.loadProject(p.id); C.LS.set('save.' + p.id, p); C.setClean(); C.renderAll(); close(); C.toast('↩ ' + t('restored'), 3000); };
+      const lb = $('#vLast', b); if (lb) lb.onclick = () => { if (confirm(t('backToSave') + '?')) restore(last); };
+      $$('[data-vr]', b).forEach(x => x.onclick = () => { if (confirm(t('restoreW') + ' — ' + new Date(L[+x.dataset.vr].t).toLocaleString() + '?')) restore(L[+x.dataset.vr].data); });
+    }, { wide: true });
+  }
+  // ---- after a file comes in: show what the app read from it (boards, metal, hangers, tiles, thicknesses…) ----
+  function importSummary(rooms) {
+    const C = A(), P = C.P, g = P.calc.gypsum, Pr = root.Pro;
+    const rows = rooms.filter(r => !r.outdoor).map(r => {
+      const po = Object.assign({ L: g.boardL || 240, W: g.boardW || 120 }, r.pro || {}), b = Pr.boards(r, po), m = Pr.metal(r, Object.assign({}, po, { boards: b.total, boardPlan: b }));
+      const A2 = Math.abs(G().signedArea(r.corners)) / 1e4, fl = r.floor || { L: 60, W: 60 }, tiles = Math.ceil(A2 * 1e4 * 1.05 / ((fl.L || 60) * (fl.W || 60)));
+      const H = r.ceiling && r.ceiling.hung, built = (r.furniture || []).filter(f => !f.hidden && ['wardrobe', 'bookshelf', 'tvUnit', 'builtin'].includes(f.type));
+      const bi = built.map(f => { const B = Pr.builtTakeoff(f); return esc(f.name) + ': ' + (B.gyp ? t('mat_gypsum') + ' ' + (f.opt.T || 10) + ' cm · ' + Math.ceil(B.area * 1.12 * 1e4 / ((g.boardL || 240) * (g.boardW || 120))) + ' ' + t('u_pc') : t('mat_wood') + ' ' + ((g.builtIn || {}).woodT || 18) + ' mm') + (B.shelves ? ' · ' + B.shelves + ' ' + t('shelvesW') : ''); });
+      return `<div class="mcard"><h4>🚪 ${esc(r.name)} — ${fmt(A2, 2)} m²</h4><table class="res"><tbody>
+        <tr><td>${t('height')}</td><td class="num">${H && H.on ? `${fmt(r.slabH, 0)} − ${fmt(H.gap, 0)} = <b>${fmt(r.height, 0)}</b>` : fmt(r.height, 0)} cm</td></tr>
+        <tr><td>${t('ceilDesign')}</td><td class="num">${t('cd_' + ((r.ceiling && r.ceiling.design) || 'none'))}${(r.ceilItems || []).length ? ' + ' + r.ceilItems.length + ' ' + t('tablosW') : ''}</td></tr>
+        <tr><td>${t('gypsumBoards')}</td><td class="num"><b>${b.total}</b> × ${po.L}×${po.W} · ${g.thick || 12.5} mm</td></tr>
+        <tr><td>${t('mtOmega')}</td><td class="num"><b>${m.lines.find(l => l.key === 'mtOmega').bars}</b> × ${m.o.bar}</td></tr>
+        ${m.two ? `<tr><td>${t('mtMain')}</td><td class="num"><b>${m.lines.find(l => l.key === 'mtMain').bars}</b> × ${m.o.bar}</td></tr>` : ''}
+        <tr><td>${t('cchTotal')}</td><td class="num"><b>${m.cch.total}</b> × ${m.cch.bar} (${m.cch.hBars} + ${m.cch.wallBars})</td></tr>
+        <tr><td>${t('mtHangers')}</td><td class="num"><b>${m.cch.hangers}</b> × ${fmt(m.cch.hangL, 0)} cm</td></tr>
+        ${m.track.len ? `<tr><td>${t('trackT')}</td><td class="num"><b>${m.track.bars}</b> × ${m.track.bar}</td></tr>` : ''}
+        <tr><td>${t('floorTiles')}</td><td class="num"><b>${tiles}</b> × ${fl.L}×${fl.W}</td></tr>
+        <tr><td>${t('openingsW')}</td><td class="num">${(r.openings || []).length} · ${t('sockets')} ${(r.sockets || []).length}</td></tr>
+        <tr><td>${t('furniture')}</td><td class="num">${(r.furniture || []).length}</td></tr>
+        ${bi.length ? `<tr><td colspan="2"><small>🧱 ${bi.join('<br>')}</small></td></tr>` : ''}</tbody></table></div>`; }).join('');
+    C.sheet('📋 ' + t('importReadT'), `<p class="muted small">${t('importReadIntro')}</p>${rows}<div class="row end"><button class="btn pri" data-close>✓</button></div>`, null, { wide: true });
+  }
   // ---- importing a project file (e.g. designed in another chat): new project, or merge into the open one keeping chosen furniture ----
   function importSheet(raw, asNew) {
     const C = A(), P = C.P, imp = C.migrate(C.clone(raw)), rooms = imp.rooms || [];
@@ -292,7 +340,7 @@
               tr.furniture = (tr.furniture || []).filter(f => S2.keep[f.id]).concat(taken); added += taken.length;
             });
           });
-          close(); C.toast('✓ ' + t('imported') + ' · ' + added + ' ' + t('itemsAdded'), 3500); C.go('plan');
+          close(); C.toast('✓ ' + t('imported') + ' · ' + added + ' ' + t('itemsAdded'), 3500); C.go('plan'); setTimeout(() => importSummary(rooms.map((ir, i) => st[i].to === 'new' ? P.rooms[P.rooms.length - 1] : P.rooms.find(r => r.id === st[i].to)).filter(Boolean)), 400);
         };
       };
       draw();
@@ -357,6 +405,13 @@
     ctx.fillStyle = '#0f766e'; ctx.font = 'bold 26px system-ui, Tahoma, sans-serif'; ctx.textAlign = 'left'; ctx.textBaseline = 'top';
     ctx.fillText('MHM Plan · cm', 16, 12); return c;
   }
+  // how an outside AI must write a project file so this app reads everything back (and keeps it)
+  const FORMAT_GUIDE = {
+    note: 'MHM Plan project format. Keep every field you do not change. Units: cm. Coordinates: x right, y up (plan), corners counter-clockwise.',
+    room: { height: 'clear height under the gypsum ceiling', slabH: 'concrete slab height (when ceiling.hung.on)', ceiling: '{ design: none|frame|cove|..., width, drop, hung: { on, gap } } — gap = slab to gypsum', pro: '{ L, W board size cm, dir 0|1, stagger, fewJoints, omegaDir para|perp, omegaW face cm, furGap, mainGap, hangGap, system omega|twoLevel, cchBar, trackBar, hangL, hangNearWall }', floor: '{ pattern, L, W, color }', cladding: '{ on, walls:[bool per wall], pattern, color, panelL, panelW, from, to }' },
+    furniture: '{ type, name, w, d, h, z, x, y, rot, color, hidden, opt }. Built-ins (type wardrobe|bookshelf|tvUnit|builtin) opt: { mat: wood|gypsum, T side thickness cm, sections, secKinds "hang,shelves,drawers,hang2,hangShelves,drawersHang,drawersShelves,open,tv", shelves, shelfMat wood|gypsum|glass, drawers, doorType hinged|sliding|accordion|curtain|none, doors, led, ledShelves, ledColor warm|neutral|cool }',
+    sockets: '{ kind socket|socket2|switch|switch2|tvPoint|netPoint|acPoint|usb|heaterPoint|ovenPoint|washerPoint|power3, wall index, right cm from wall start, z height, gangs, ctrl:[spots|hidden|profile|magnetic|chandelier|ceilingLight|wallLight|fan|outdoorLight|heater|bell|other], swType normal|twoWay|dimmer|smart, outlets, usbA, usbC, plug uk|schuko|universal|us, outdoor, note, load W, dedicated }',
+  };
   // what goes into the AI file (the user picks)
   const PACK_DEF = { furn: true, openings: true, ceiling: true, finishes: true, prompt: true };
   const packOpt = () => Object.assign({}, PACK_DEF, A().LS.get('aiPackOpt', {}) || {});
@@ -381,7 +436,7 @@
     if (!o.ceiling) spec.rooms.forEach(x => { delete x.ceilingDesign; });
     const PT = () => fullPrompt(spec, scope, o);
     const base = (scope === 'house' ? P.name : r.name) + ' - AI', rtl = root.I18n.lang === 'ar';
-    if (fmtK === 'json') return { blob: new Blob([JSON.stringify(Object.assign({ instructions: PT() }, spec), null, 1)], { type: 'application/json' }), name: base + '.json', mime: 'application/json' };
+    if (fmtK === 'json') return { blob: new Blob([JSON.stringify(Object.assign({ instructions: PT(), appFormat: FORMAT_GUIDE }, spec), null, 1)], { type: 'application/json' }), name: base + '.json', mime: 'application/json' };
     if (fmtK === 'md') return { blob: new Blob([PT() + '\n\n```json\n' + JSON.stringify(spec) + '\n```\n'], { type: 'text/markdown' }), name: base + '.md', mime: 'text/markdown' };
     if (fmtK === 'png') {
       const plan = planWithDims(rooms, 2000, 1500), lines = PT().split('\n'), H = 1500 + 40 + lines.length * 34, c = document.createElement('canvas'); c.width = 2000; c.height = H; const x = c.getContext('2d');
@@ -628,6 +683,7 @@ Return ONLY JSON:
     switch (act) {
       case 'syncSheet': syncSheet(); break;
       case 'savePath': savePathSheet(); break;
+      case 'versions': versionsSheet(); break;
       case 'aiPack': aiPackSheet(r || null); break;
       case 'aiPackHouse': aiPackSheet(null); break;
       case 'aiFurnish': if (r) furnishSheet(r); break;
@@ -640,5 +696,5 @@ Return ONLY JSON:
   let pend = 0;
   const watch = () => { const el = document.getElementById('page-rooms'); if (el) new MutationObserver(() => { cancelAnimationFrame(pend); pend = requestAnimationFrame(() => { try { after(); } catch (e) { console.error(e); } }); }).observe(el, { childList: true, subtree: true }); setTimeout(after, 500); };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', watch); else watch();
-  root.V32 = { importSheet, exportDialog, savePathSheet, writeToSavePath, spLabel: () => (SP().mode === 'none' ? '' : spLabel()), zip, packBlob, action, after, syncAll, syncSheet, aiPackSheet, furnishSheet, materialsSheet, scanFurnSheet, roomSpec, promptText, hashOf, placeItems };
+  root.V32 = { importSummary, snapshot, versionsSheet, importSheet, exportDialog, savePathSheet, writeToSavePath, spLabel: () => (SP().mode === 'none' ? '' : spLabel()), zip, packBlob, action, after, syncAll, syncSheet, aiPackSheet, furnishSheet, materialsSheet, scanFurnSheet, roomSpec, promptText, hashOf, placeItems };
 })(window);

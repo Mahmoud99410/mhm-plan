@@ -98,6 +98,27 @@
     this.pages.forEach((c, i) => { const ctx = c.getContext('2d'); ctx.font = '16px ' + FONT; ctx.fillStyle = '#94a3b8'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(t('page') + ' ' + (i + 1) + ' / ' + n, PW / 2, PH - 34); });
   };
 
+  // complete gypsum ceiling shop drawing of one room: design + lights, key figures, board plan, metal & hangers
+  function ceilingShop(r, t, P0) {
+    T = t; const S0 = (root.AppCtx && root.AppCtx.S) || {}, rtl = root.I18n.lang === 'ar', doc = new Doc(rtl, r.name + ' — ' + t('ceilShopT'), (S0.biz && S0.biz.name) || 'MHM Plan');
+    const g = ((P0 || {}).calc || {}).gypsum || {}, po = Object.assign({ L: g.boardL || 240, W: g.boardW || 120 }, r.pro || {});
+    const b = Pro.boards(r, po), m = Pro.metal(r, Object.assign({}, po, { boards: b.total, boardPlan: b })), H = r.ceiling && r.ceiling.hung;
+    doc.heading('📐 ' + t('ceilShopT') + ' — ' + r.name, 1);
+    doc.image(ceilingCanvas(r, 1100, 820), 1100, 820);
+    const A = Math.abs(G.signedArea(r.corners)) / 1e4;
+    doc.stats([[t('area'), G.fmtNum(A, 2) + ' m²'], [t('ceilDesign'), t('cd_' + ((r.ceiling && r.ceiling.design) || 'none'))]].concat(H && H.on ? [[t('slabH'), G.fmtNum(r.slabH, 0)], [t('hungGap'), G.fmtNum(H.gap, 0)], [t('netH'), G.fmtNum(r.height, 0) + ' cm']] : [[t('height'), G.fmtNum(r.height, 0) + ' cm']]));
+    doc.table([{ label: t('item'), w: 3 }, { label: t('qty'), w: 1.6, num: 1 }, { label: t('details'), w: 3, num: 1 }], [
+      [t('gypsumBoards'), b.total + ' ' + t('u_pc'), po.L + '×' + po.W + ' · ' + (g.thick || 12.5) + ' mm · ' + t('wastePct') + ' ' + G.fmtNum(b.wastePct, 0) + '%'],
+      [t('jointsLen'), G.fmtNum(b.seamLen / 100, 1) + ' m', b.pieces.length + ' ' + t('piecesW')],
+      [t('mtOmega'), m.lines.find(l => l.key === 'mtOmega').bars + ' × ' + m.o.bar, G.fmtNum(m.fur.reduce((a, l) => a + l.len, 0) / 100, 1) + ' m · ' + t('omegaW') + ' ' + G.fmtNum(m.align.omegaW, 1)],
+    ].concat(m.two ? [[t('mtMain'), m.lines.find(l => l.key === 'mtMain').bars + ' × ' + m.o.bar, G.fmtNum(m.mains.reduce((a, l) => a + l.len, 0) / 100, 1) + ' m']] : []).concat([
+      [t('cchForHangers'), m.cch.hBars + ' × ' + m.cch.bar, m.cch.hangers + ' × ' + G.fmtNum(m.cch.hangL, 0) + ' cm'],
+      [t('cchForWalls'), m.cch.wallBars + ' × ' + m.cch.bar, G.fmtNum(m.cch.perim / 100, 1) + ' m'],
+      [t('mtHangers'), String(m.cch.hangers), t('hangGap') + ' ' + G.fmtNum(m.o.hangGap, 0)],
+    ]).concat(m.track.len ? [[t('trackT'), m.track.bars + ' × ' + m.track.bar, G.fmtNum(m.track.len / 100, 1) + ' m']] : []).concat(m.lines.filter(l => ['mtScrews', 'mtAnchors', 'mtStuds'].includes(l.key) && l.count).map(l => [t(l.key), String(l.count), ''])), { size: 18 });
+    proPages(doc, r, { tBoards: true, tMetal: true }, t);
+    doc.finish(t); return doc;
+  }
   function planCanvas(rooms, w, h, unit, t, opt) {
     opt = opt || CUR;
     const c = document.createElement('canvas'); c.width = w; c.height = h; const ctx = c.getContext('2d');
@@ -595,5 +616,5 @@ ${pages}</body></html>`;
     doc.finish(t);
     return output(doc, ctx.format, title + ' — ' + t('forCarpenter'), rtl);
   }
-  root.Report = { build, buildCarpenter, buildQuote, buildStatement, Doc, planCanvas, output, loadImg, proPages };
+  root.Report = { build, buildCarpenter, buildQuote, buildStatement, Doc, planCanvas, output, loadImg, proPages, ceilingCanvas, ceilingShop };
 })(window);

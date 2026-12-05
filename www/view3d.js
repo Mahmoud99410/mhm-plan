@@ -220,6 +220,15 @@ function builtUnit(f, o, g, c) {
       const nd = Math.max(2, op.drawers || 3), dh = Math.min(22, H * 0.5 / nd);
       for (let j = 0; j < nd; j++) { box(sw - 1, dh - 1.2, 1.8, std(c, 0.65), cx, y0 + j * dh + dh / 2, d / 2 - 1, g); box(Math.min(20, sw * 0.35), 1.2, 1.8, metal, cx, y0 + j * dh + dh / 2 + dh * 0.2, d / 2 + 0.4, g); }
       shelf(cx, y0 + nd * dh + 1); const rest = y1 - (y0 + nd * dh); for (let j = 1; j <= 2; j++) shelf(cx, y0 + nd * dh + j * rest / 3);
+    } else if (k === 'hang2' || k === 'hangShelves' || k === 'drawersHang' || k === 'drawersShelves') {
+      // stacked zones inside one section
+      const rail = (yTop, len) => { shelf(cx, yTop); const rod = new THREE.Mesh(new THREE.CylinderGeometry(1.2, 1.2, sw - 2, 12), metal); rod.rotation.z = Math.PI / 2; rod.position.set(cx, yTop - 8, 0); g.add(rod);
+        const nc = Math.max(2, Math.floor(sw / 9)); for (let j = 0; j < nc; j++) box(1.8, len, d * 0.55, std(cloth[(i + j) % cloth.length], 0.95), cx - sw / 2 + 5 + j * (sw - 10) / Math.max(1, nc - 1), yTop - 10 - len / 2, 0, g); };
+      const drw = (n2) => { const dh = Math.min(22, H * 0.4 / n2); for (let j = 0; j < n2; j++) { box(sw - 1, dh - 1.2, 1.8, std(c, 0.65), cx, y0 + j * dh + dh / 2, d / 2 - 1, g); box(Math.min(20, sw * 0.35), 1.2, 1.8, metal, cx, y0 + j * dh + dh / 2 + dh * 0.2, d / 2 + 0.4, g); } shelf(cx, y0 + n2 * dh + 1); return y0 + n2 * dh; };
+      if (k === 'hang2') { rail(y1 - 30, Math.min(85, H * 0.4)); rail(y0 + H * 0.5, Math.min(85, H * 0.4)); }
+      else if (k === 'hangShelves') { rail(y1 - 30, Math.min(95, H * 0.42)); const top = y0 + H * 0.45, m = Math.max(1, Math.min(4, op.shelves | 0)); for (let j = 1; j <= m; j++) shelf(cx, y0 + j * (top - y0) / (m + 1)); shelf(cx, top); }
+      else if (k === 'drawersHang') { const yt = drw(Math.max(2, op.drawers || 3)); rail(y1 - 30, Math.min(100, (y1 - 40 - yt) * 0.9)); }
+      else { const yt = drw(Math.max(2, op.drawers || 3)), m = Math.max(1, op.shelves | 0); for (let j = 1; j <= m; j++) shelf(cx, yt + j * (y1 - yt) / (m + 1)); }
     } else if (k === 'tv') { box(sw, H, 0.6, std(c.clone().multiplyScalar(0.5), 0.6), cx, y0 + H / 2, -d / 2 + 1, g); shelf(cx, y0 + Math.min(45, H * 0.25)); }
     if (op.led) box(sw - 2, 1, 1.6, ledM, cx, y1 - 1.2, d / 2 - 4, g);
   });
@@ -708,7 +717,17 @@ const View3D = {
     if (fx || sx) {
       const dx = (-Math.sin(w.yaw) * fx + Math.cos(w.yaw) * sx) * sp, dz = (-Math.cos(w.yaw) * fx - Math.sin(w.yaw) * sx) * sp;
       const nx = this.camera.position.x + dx, nz = this.camera.position.z + dz;
-      if (this.rooms.some(r => G.pointInPoly({ x: nx * 100, y: -nz * 100 }, G.offsetPoly(r.corners, -20)))) { this.camera.position.x = nx; this.camera.position.z = nz; }
+      // walls and solid furniture (wardrobes, beds, doors of units…) stop you — slide along them instead of walking through
+      const blocked = (x, z) => { const p = { x: x * 100, y: -z * 100 };
+        if (!this.rooms.some(r => G.pointInPoly(p, G.offsetPoly(r.corners, -20)))) return true;
+        for (const r of this.rooms) for (const f of r.furniture || []) { if (f.hidden || f.type === 'rug' || (f.z || 0) > 150 || (f.h || 0) + (f.z || 0) < 35) continue;
+          const pad = ['wardrobe', 'builtin', 'bookshelf', 'tvUnit'].includes(f.type) && f.opt && f.opt.doorType && f.opt.doorType !== 'none' ? 22 : 15;
+          if (G.pointInPoly(p, G.offsetPoly(window.Draw.furnCorners(f), pad))) return true; }
+        return false; };
+      const cx = this.camera.position.x, cz = this.camera.position.z;
+      if (!blocked(nx, nz) || blocked(cx, cz)) { this.camera.position.x = nx; this.camera.position.z = nz; }
+      else if (!blocked(nx, cz)) this.camera.position.x = nx;
+      else if (!blocked(cx, nz)) this.camera.position.z = nz;
     }
     this.camera.rotation.set(w.pitch, w.yaw, 0, 'YXZ');
   },

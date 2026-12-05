@@ -388,7 +388,7 @@
     const a = String(op.secKinds || '').split(',').filter(Boolean);
     const kinds = Array.from({ length: n }, (_, i) => a[i] || (f.type === 'wardrobe' ? (i === 0 ? 'hang' : i === n - 1 && n > 2 ? 'drawers' : i % 2 ? 'shelves' : 'hang') : f.type === 'tvUnit' ? (i === Math.floor(n / 2) ? 'tv' : 'shelves') : 'shelves'));
     const sw = Math.max(5, (w - 2 * T - (n - 1) * T) / n);
-    let shelves = 0, rods = 0; kinds.forEach(k => { shelves += k === 'shelves' ? Math.max(1, op.shelves | 0) : k === 'hang' ? 1 : k === 'drawers' ? 3 : k === 'tv' ? 1 : 0; if (k === 'hang') rods++; });
+    let shelves = 0, rods = 0; kinds.forEach(k => { const m = Math.max(1, op.shelves | 0); shelves += k === 'shelves' ? m : k === 'hang' ? 1 : k === 'drawers' ? 3 : k === 'tv' ? 1 : k === 'hang2' ? 2 : k === 'hangShelves' ? 1 + Math.min(4, m) : k === 'drawersHang' ? 2 : k === 'drawersShelves' ? 1 + m : 0; rods += k === 'hang' || k === 'hangShelves' || k === 'drawersHang' ? 1 : k === 'hang2' ? 2 : 0; });
     const out = { gyp, n, sw, kinds, shelves, rods, shelfMat: op.shelfMat, area: 0, frame: 0, bead: 0, led: 0, doorType: op.doorType, doorArea: op.doorType === 'none' ? 0 : w * h / 1e4 };
     if (gyp) {
       const vert = n + 1; // sides + dividers: two faces each + front edge

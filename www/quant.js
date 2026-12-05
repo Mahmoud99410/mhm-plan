@@ -24,7 +24,7 @@
         hangers: { on: false, rate: 1, price: 0 },
         installPrice: 0, materials: true,
         // exact take-off from each room's board plan and metal frame (site tools) instead of per-m² estimates
-        detailed: false, builtIn: { beadPrice: 0, shelfPrice: 0 }, boardType: 'regular', boardTypes: { regular: { price: 0 }, moisture: { price: 0 }, fire: { price: 0 } },
+        detailed: false, thick: 12.5, builtIn: { beadPrice: 0, shelfPrice: 0, woodT: 18 }, boardType: 'regular', boardTypes: { regular: { price: 0 }, moisture: { price: 0 }, fire: { price: 0 } },
         omega: { type: 't05', bar: 300, prices: { t04: 0, t05: 0, t06: 0 } },
         cch: { bar: 300, cut: 40, price: 0 },            // C-channel: hangers cut from bars + the angle round the walls
         track: { bar: 300, price: 0 },                   // bendable track for curved designs
@@ -174,7 +174,7 @@
       const sheetA = total * g.layers;
       if (g.detailed && Pro()) detailedGypsum(project, calc, lines, indoor, mp);
       else {
-        lines.push(line('gypsum', 'gypsumBoards', boards, 'pc', mp(g.price), { note: G.fmtNum(g.boardL) + '×' + G.fmtNum(g.boardW) + ' cm · ' + g.layers + 'x' }));
+        lines.push(line('gypsum', 'gypsumBoards', boards, 'pc', mp(g.price), { note: G.fmtNum(g.boardL) + '×' + G.fmtNum(g.boardW) + ' cm · ' + (g.thick || 12.5) + ' mm · ' + g.layers + 'x' }));
         if (g.profiles.on) {
           const m = ceilA / M2 * g.profiles.ceilRate + studs / 100;
           lines.push(line('gypsum', 'profilesM', +m.toFixed(1), 'm', 0));
@@ -189,7 +189,7 @@
         if (bA > 0) { lines.push(line('gypsum', 'builtInBoards', ceil(bA * 1.12 * 1e4 / (g.boardL * g.boardW)), 'pc', mp(g.price), { note: G.fmtNum(bA, 2) + ' m²' }));
           lines.push(line('gypsum', 'builtInFrame', ceil(bF * 1.05 / (g.omega && g.omega.bar || 300)), 'bar', mp((g.omega && g.omega.prices && g.omega.prices[g.omega.type]) || 0), { note: G.fmtNum(bF / 100, 1) + ' m' }));
           lines.push(line('gypsum', 'cornerBead', ceil(bB * 1.05 / 300), 'bar', bi.beadPrice || 0, { note: G.fmtNum(bB / 100, 1) + ' m' })); }
-        Object.keys(ws).forEach(k => lines.push(line('gypsum', 'woodShelves', ws[k], 'pc', bi.shelfPrice || 0, { note: k + ' cm' })));
+        Object.keys(ws).forEach(k => lines.push(line('gypsum', 'woodShelves', ws[k], 'pc', bi.shelfPrice || 0, { note: k + ' cm · ' + (bi.woodT || 18) + ' mm' })));
       }
       lines.push(line('gypsum', 'gypsumArea', +total.toFixed(2), 'm2', 0));
       if (g.tape.on) lines.push(line('gypsum', 'tape', ceil(total * g.tape.rate / g.tape.roll), 'roll', g.tape.price, { note: g.tape.roll + ' m' }));
@@ -291,6 +291,13 @@
       const cnt = {};
       for (const r of rooms) for (const so of r.sockets || []) cnt[so.kind || 'socket'] = (cnt[so.kind || 'socket'] || 0) + 1;
       for (const k of Object.keys(cnt)) lines.push(line('electric', 'el_' + k, cnt[k], 'pc', (calc.electric.prices || {})[k] || 0));
+      // detail: switches by number of buttons and what they control, sockets by outlets, USB and outdoor
+      const det = {}, add = (k, note) => { const id = k + '|' + (note || ''); det[id] = det[id] || { k, note, n: 0 }; det[id].n++; };
+      for (const r of rooms) for (const so of r.sockets || []) {
+        if (String(so.kind).startsWith('switch') && (so.gangs || so.ctrl)) add('swGangs', (so.gangs || (so.kind === 'switch2' ? 2 : 1)) + 'G' + (so.swType && so.swType !== 'normal' ? ' · ' + so.swType : '') + (so.outdoor ? ' · IP65' : ''));
+        if (so.outlets > 1 || so.usbA || so.usbC || so.outdoor) if (!String(so.kind).startsWith('switch')) add('sockDetail', (so.outlets || 1) + '×' + (so.plug || 'uk') + (so.usbA || so.usbC ? ' + USB ' + [so.usbA ? so.usbA + 'A' : '', so.usbC ? so.usbC + 'C' : ''].filter(Boolean).join('+') : '') + (so.outdoor ? ' · IP65' : ''));
+      }
+      Object.values(det).forEach(d => lines.push(line('electric', d.k, d.n, 'pc', 0, { note: d.note })));
     }
     // ---- lighting (from each room's own lighting design) ----
     if (calc.lighting && calc.lighting.on) {

@@ -295,7 +295,7 @@
         }
         const pk = { boards: 'tBoards', metal: 'tMetal', elec: 'tElec', tiles: 'tTiles', wire: 'tWire' }[tab];
         $('#tlB', bd).innerHTML = `<div class="seg wrapseg">${['boards', 'metal', 'tiles', 'elec', 'wire'].map(k => `<button data-tt="${k}" class="${tab === k ? 'on' : ''}">${t('tt_' + k)}</button>`).join('')}</div>${body}
-          <div class="row">${ck(t('inReport'), `data-inrep="${pk}"`, P.pdf && P.pdf[pk])}<span class="grow"></span><button class="tb pri" id="tlExp">📤 ${t('exportT')}</button></div>`;
+          <div class="row">${ck(t('inReport'), `data-inrep="${pk}"`, P.pdf && P.pdf[pk])}<span class="grow"></span><button class="tb" id="tlShop">📐 ${t('ceilShopT')}</button><button class="tb pri" id="tlExp">📤 ${t('exportT')}</button></div>`;
         const c = $('#tlC', bd), w = Math.min(900, bd.clientWidth || 380) || 380, h = Math.round(w * 0.75), dpr = 2;
         c.width = w * dpr; c.height = h * dpr; c.style.width = '100%'; const ctx = c.getContext('2d'); ctx.scale(dpr, dpr);
         const fn = { boards: Pro.drawBoards, metal: Pro.drawMetal, elec: Pro.drawElectric, tiles: Pro.drawTiles, wire: Pro.drawWiring }[tab], res = { boards: b, metal: m, elec: e, tiles: tl, wire: tab === 'wire' ? Pro.wiring(r, o) : null }[tab];
@@ -309,6 +309,8 @@
         const ot = $('#optT', bd); if (ot) ot.onclick = () => { const fl = r.floor || { L: 60, W: 60 }; sugT = Pro.optimizeTiles(r, { L: fl.L, W: fl.W, grout: o.grout }); draw(); };
         $$('[data-useb]', bd).forEach(x => x.onclick = () => { const sg = sugB[+x.dataset.useb]; Object.assign(o, { L: sg.L, W: o.W || 120, dir: sg.dir, stagger: sg.stagger, fromEnd: sg.fromEnd, shiftA: sg.shiftA || 0, shiftB: sg.shiftB || 0 }); save(); A().toast('✓'); draw(); });
         $$('[data-uset]', bd).forEach(x => x.onclick = () => { const sg = sugT[+x.dataset.uset]; Object.assign(o, { tRot: sg.rot, tOffU: sg.offU, tOffV: sg.offV }); save(); A().toast('✓'); draw(); });
+        $('#tlShop', bd).onclick = () => root.V32.exportDialog({ name: (P.name ? P.name + ' - ' : '') + r.name + ' - ' + t('ceilShopT'), formats: ['pdf', 'png', 'html'],
+          build: async fk => root.Report.output(root.Report.ceilingShop(r, t, P), fk, r.name, root.I18n.lang === 'ar') });
         $('#tlExp', bd).onclick = () => root.V32.exportDialog({
           name: (P.name ? P.name + ' - ' : '') + r.name + ' - ' + t('tt_' + tab), formats: ['pdf', 'png', 'html'], extra: { key: 'drawOnly', label: t('drawingOnly') },
           build: async (fk, x) => {
