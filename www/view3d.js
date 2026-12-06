@@ -230,8 +230,18 @@ function builtUnit(f, o, g, c) {
       else if (k === 'drawersHang') { const yt = drw(Math.max(2, op.drawers || 3)); rail(y1 - 30, Math.min(100, (y1 - 40 - yt) * 0.9)); }
       else { const yt = drw(Math.max(2, op.drawers || 3)), m = Math.max(1, op.shelves | 0); for (let j = 1; j <= m; j++) shelf(cx, yt + j * (y1 - yt) / (m + 1)); }
     } else if (k === 'tv') { box(sw, H, 0.6, std(c.clone().multiplyScalar(0.5), 0.6), cx, y0 + H / 2, -d / 2 + 1, g); shelf(cx, y0 + Math.min(45, H * 0.25)); }
-    if (op.led) box(sw - 2, 1, 1.6, ledM, cx, y1 - 1.2, d / 2 - 4, g);
+    if (op.led) { box(sw - 2, 1, 1.6, ledM, cx, y1 - 1.2, d / 2 - 4, g);
+      // soft light wash running down the back of the section
+      const wash = new THREE.Mesh(new THREE.PlaneGeometry(sw - 1, Math.min(H, 120)), glowMat(LEDC[op.ledColor] || LEDC.warm, 0.55, true)); wash.position.set(cx, y1 - Math.min(H, 120) / 2, -d / 2 + 1); g.add(wash);
+      const wash2 = new THREE.Mesh(new THREE.PlaneGeometry(sw - 1, Math.min(H, 60)), glowMat(LEDC[op.ledColor] || LEDC.warm, 0.35, true)); wash2.rotation.y = 0; wash2.position.set(cx, y1 - Math.min(H, 60) / 2, d / 2 - 6); g.add(wash2); }
   });
+  if (gyp) { // finishing details: shadow gap at the floor, rounded corner beads, slightly darker inside
+    const sh = std('#1f2937', 0.9);
+    box(w, 1.2, 0.6, sh, 0, 0.6, d / 2 + 0.31, g);
+    const beadM = std('#ffffff', 0.85);
+    for (let i = 0; i <= n; i++) { const x0 = -w / 2 + i * (sw + T); for (const xx of [x0 + 0.3, x0 + T - 0.3]) { const cyl = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.35, h - (gyp ? Tt : 0), 6), beadM); cyl.position.set(xx, (h - Tt) / 2, d / 2 - 0.1); g.add(cyl); } }
+    if (!o.inside) { const inner = std('#e9e3da', 0.95); kinds.forEach((k, i) => { const cx = -w / 2 + T + sw / 2 + i * (sw + T); box(sw, 0.4, d - 2, inner, cx, y0 + 0.2, 0, g); }); }
+  }
   if (op.led && o.lightsOn !== false) { const L = new THREE.PointLight(LEDC[op.ledColor] || LEDC.warm, 0.6, Math.max(w, h) * 1.2, 2); L.position.set(0, h * 0.8, d / 2 - 6); g.add(L); }
   // doors — see-through when “inside view” is on
   const seeIn = !!o.inside, doorM = seeIn ? std(c, 0.6, { transparent: true, opacity: 0.12, depthWrite: false }) : std(gyp ? new THREE.Color(f.color || '#d6c7b2') : c, 0.6);

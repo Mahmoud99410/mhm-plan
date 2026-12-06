@@ -345,3 +345,8 @@ table.res.order td small { font-weight: 400; }
 .wrapseg { flex-wrap: wrap; }
 .mycolors { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 6px 0 10px; }
 .mycolors .tb { padding: 4px 10px; }
+.bigstats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 6px 0 10px; }
+.bigstats div { background: var(--bg); border: 1px solid var(--bd); border-radius: 12px; padding: 8px; text-align: center; }
+.bigstats b { display: block; font-size: 26px; color: var(--pri2); line-height: 1.1; }
+.bigstats span { font-size: 11px; color: var(--mut); }
+.row.wrap { flex-wrap: wrap; }

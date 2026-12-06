@@ -467,6 +467,61 @@
     out.screwsG = Math.ceil(out.area * 30); out.screwsM = Math.ceil(out.stud / 30 * 2 + 4 * vert * studsPer);
     return out;
   }
+  // shop drawings of a gypsum built-in: front elevation of the metal frame, side section, and the board layout on the faces
+  function drawBuiltFrame(ctx, w, h, f, B, t, fs, mode) {
+    fs = fs || 1; mode = mode || 'metal';
+    const W0 = f.w, H0 = f.h, D0 = f.d, T = B.T, n = B.n, sw = B.sw, pad = 70 * fs, gap = 60 * fs;
+    // left: front elevation (W0 × H0) · right: side section (D0 × H0)
+    const s = Math.min((w - 2 * pad - gap) / (W0 + D0), (h - 2 * pad - 20 * fs) / H0), ox = pad, oy = pad + 20 * fs + (h - 2 * pad - 20 * fs - H0 * s) / 2, sx = ox + W0 * s + gap;
+    const X = x => ox + x * s, Y = y => oy + (H0 - y) * s, SX = x => sx + x * s;
+    ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, w, h);
+    const col = { track: '#2563eb', stud: '#0d9488', bead: '#7c3aed', angle: '#f97316', board: '#cbd5e1', strip: '#fde68a', nog: '#1d4ed8' };
+    const rect = (x, y, ww, hh, fill, stroke, lw) => { ctx.fillStyle = fill; ctx.fillRect(x, y, ww, hh); if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = (lw || 1) * fs; ctx.strokeRect(x, y, ww, hh); } };
+    const label = (txt, x, y, c, sz) => { ctx.save(); ctx.direction = 'ltr'; ctx.font = `bold ${(sz || 12) * fs}px system-ui`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; const tw = ctx.measureText(txt).width + 8 * fs; ctx.fillStyle = 'rgba(255,255,255,.92)'; ctx.fillRect(x - tw / 2, y - 9 * fs, tw, 18 * fs); ctx.fillStyle = c || '#0f172a'; ctx.fillText(txt, x, y); ctx.restore(); };
+    const dimH = (x0, x1, y, txt) => { ctx.strokeStyle = '#475569'; ctx.lineWidth = 1 * fs; ctx.beginPath(); ctx.moveTo(x0, y); ctx.lineTo(x1, y); ctx.moveTo(x0, y - 5 * fs); ctx.lineTo(x0, y + 5 * fs); ctx.moveTo(x1, y - 5 * fs); ctx.lineTo(x1, y + 5 * fs); ctx.stroke(); label(txt, (x0 + x1) / 2, y, '#334155', 11); };
+    const dimV = (x, y0, y1, txt) => { ctx.strokeStyle = '#475569'; ctx.lineWidth = 1 * fs; ctx.beginPath(); ctx.moveTo(x, y0); ctx.lineTo(x, y1); ctx.moveTo(x - 5 * fs, y0); ctx.lineTo(x + 5 * fs, y0); ctx.moveTo(x - 5 * fs, y1); ctx.lineTo(x + 5 * fs, y1); ctx.stroke(); ctx.save(); ctx.translate(x, (y0 + y1) / 2); ctx.rotate(-Math.PI / 2); label(txt, 0, 0, '#334155', 11); ctx.restore(); };
+    const toCeil = B.cfg.roomH && H0 >= B.cfg.roomH - 3, topT = toCeil ? 0 : T, xs = [];
+    for (let i = 0; i <= n; i++) xs.push(i * (sw + T));
+    // ---- front elevation ----
+    rect(X(0), Y(H0), W0 * s, H0 * s, '#f8fafc', '#0f172a', 2);
+    xs.forEach((x0, i) => {
+      if (mode === 'metal') { rect(X(x0), Y(H0 - topT), T * s, (H0 - topT) * s, 'rgba(13,148,136,.35)', col.stud, 2); rect(X(x0), Y(4), T * s, 4 * s, col.track, null); rect(X(x0), Y(H0 - topT), T * s, 4 * s, col.track, null);
+        ctx.strokeStyle = col.bead; ctx.lineWidth = 1.6 * fs; ctx.setLineDash([6 * fs, 4 * fs]); ctx.beginPath(); ctx.moveTo(X(x0) + 1, Y(0)); ctx.lineTo(X(x0) + 1, Y(H0 - topT)); ctx.moveTo(X(x0 + T) - 1, Y(0)); ctx.lineTo(X(x0 + T) - 1, Y(H0 - topT)); ctx.stroke(); ctx.setLineDash([]); }
+      else { rect(X(x0), Y(H0 - topT), T * s, (H0 - topT) * s, col.strip, '#92400e', 1); for (let y = B.cfg.L; y < H0 - topT; y += B.cfg.L) { ctx.strokeStyle = '#dc2626'; ctx.setLineDash([4 * fs, 3 * fs]); ctx.beginPath(); ctx.moveTo(X(x0), Y(y)); ctx.lineTo(X(x0 + T), Y(y)); ctx.stroke(); ctx.setLineDash([]); } }
+    });
+    if (!toCeil) { if (mode === 'metal') { rect(X(0), Y(H0), W0 * s, T * s, 'rgba(13,148,136,.18)', col.stud, 1.5); rect(X(0), Y(H0), W0 * s, 3 * s, col.track, null); rect(X(0), Y(H0 - T + 3), W0 * s, 3 * s, col.track, null); } else rect(X(0), Y(H0), W0 * s, T * s, col.strip, '#92400e', 1); }
+    else if (mode === 'metal') rect(X(0), Y(H0), W0 * s, 3 * s, col.track, null);
+    // shelves, rails, drawers inside each section
+    const y0 = 0, y1 = H0 - topT;
+    B.kinds.forEach((k, i) => {
+      const xa = xs[i] + T, xb = xa + sw, sh = (yy, gyp) => { if (gyp || B.shelfMat === 'gypsum') rect(X(xa), Y(yy + 3), sw * s, 6 * s, mode === 'metal' ? 'rgba(13,148,136,.25)' : col.strip, mode === 'metal' ? col.stud : '#92400e', 1); else { rect(X(xa), Y(yy + 1), sw * s, 1.8 * s, '#c8a97e', '#7c5a2a', 1); if (mode === 'metal') { rect(X(xa), Y(yy), 3 * s, 3 * s, col.angle, null); rect(X(xb - 3), Y(yy), 3 * s, 3 * s, col.angle, null); } } };
+      const rail = yy => { ctx.strokeStyle = '#64748b'; ctx.lineWidth = 3 * fs; ctx.beginPath(); ctx.moveTo(X(xa + 2), Y(yy)); ctx.lineTo(X(xb - 2), Y(yy)); ctx.stroke(); };
+      const H = y1 - y0, m = Math.max(1, (f.opt && f.opt.shelves) | 0 || 4);
+      if (k === 'shelves') for (let j = 1; j <= m; j++) sh(y0 + j * H / (m + 1));
+      else if (k === 'hang') { sh(y1 - 32); rail(y1 - 40); }
+      else if (k === 'hang2') { sh(y1 - 30); rail(y1 - 38); sh(y0 + H * 0.5); rail(y0 + H * 0.5 - 8); }
+      else if (k === 'hangShelves') { sh(y1 - 30); rail(y1 - 38); const top = y0 + H * 0.45, mm = Math.min(4, m); for (let j = 1; j <= mm; j++) sh(y0 + j * (top - y0) / (mm + 1)); sh(top); }
+      else if (k === 'drawers' || k === 'drawersHang' || k === 'drawersShelves') { const nd = Math.max(2, (f.opt && f.opt.drawers) || 3), dh = Math.min(22, H * 0.4 / nd); for (let j = 0; j < nd; j++) rect(X(xa + 1), Y(y0 + (j + 1) * dh - 0.5), (sw - 2) * s, (dh - 1) * s, '#e7dcc8', '#7c5a2a', 1); const yt = y0 + nd * dh; sh(yt);
+        if (k === 'drawersHang') { sh(y1 - 30); rail(y1 - 38); } else if (k !== 'drawers') for (let j = 1; j <= m; j++) sh(yt + j * (y1 - yt) / (m + 1)); else for (let j = 1; j <= 2; j++) sh(yt + j * (y1 - yt) / 3); }
+      label(String(i + 1), X(xa + sw / 2), Y(y1) + 14 * fs, '#0f766e', 12);
+    });
+    dimH(X(0), X(W0), Y(0) + 28 * fs, Math.round(W0) + ' cm'); dimV(X(0) - 28 * fs, Y(0), Y(H0), Math.round(H0) + ' cm');
+    xs.slice(0, n).forEach((x0, i) => dimH(X(x0 + T), X(x0 + T + sw), Y(0) + 12 * fs, Math.round(sw)));
+    // ---- side section of one side/divider ----
+    rect(SX(0), Y(H0 - topT), D0 * s, (H0 - topT) * s, mode === 'metal' ? '#f8fafc' : col.board, '#0f172a', 2);
+    if (mode === 'metal') {
+      rect(SX(0), Y(4), D0 * s, 4 * s, col.track, null); rect(SX(0), Y(H0 - topT), D0 * s, 4 * s, col.track, null);
+      const nst = 2 + Math.max(0, Math.ceil(D0 / 60) - 1); for (let i = 0; i < nst; i++) { const x = i === 0 ? 0 : i === nst - 1 ? D0 - 5 : i * D0 / (nst - 1) - 2.5; rect(SX(x), Y(H0 - topT - 4), 5 * s, (H0 - topT - 8) * s, col.stud, null); }
+      for (let y = B.cfg.L; y < H0 - topT - 5; y += B.cfg.L) rect(SX(0), Y(y + 2), D0 * s, 4 * s, col.nog, null);
+      label(t('wallW'), SX(0) - 16 * fs, Y(H0 / 2), '#475569', 10); label(t('frontW'), SX(D0) + 18 * fs, Y(H0 / 2), '#475569', 10);
+    } else {
+      for (let y = 0; y < H0 - topT; y += B.cfg.L) { const hh = Math.min(B.cfg.L, H0 - topT - y); rect(SX(0), Y(y + hh), D0 * s, hh * s, '#bfdbfe', '#1e40af', 1.2); label(Math.round(hh) + '×' + Math.round(D0), SX(D0 / 2), Y(y + hh / 2), '#1e3a8a', 11); }
+    }
+    dimH(SX(0), SX(D0), Y(0) + 28 * fs, Math.round(D0) + ' cm');
+    // legend
+    const lg = mode === 'metal' ? [[col.track, t('builtInTrack')], [col.stud, t('builtInStud')], [col.nog, t('nogginW')], [col.bead, t('cornerBead')], [col.angle, t('shelfAngles')]] : [['#bfdbfe', t('bpFaceSide')], [col.strip, t('bpFront')], ['#dc2626', t('jointW')]];
+    ctx.save(); ctx.direction = 'ltr'; ctx.font = `${11 * fs}px system-ui`; ctx.textBaseline = 'middle'; let lx = 16 * fs, ly = 16 * fs; lg.forEach(([c, tx]) => { const tw = ctx.measureText(tx).width + 44 * fs; if (lx + tw > w - 10 * fs) { lx = 16 * fs; ly += 18 * fs; } ctx.fillStyle = c; ctx.fillRect(lx, ly - 4 * fs, 16 * fs, 8 * fs); ctx.fillStyle = '#334155'; ctx.direction = /[\u0600-\u06FF]/.test(tx) ? 'rtl' : 'ltr'; ctx.textAlign = 'left'; ctx.fillText(tx, lx + 20 * fs, ly); lx += tw; }); ctx.restore();
+  }
   // board cut plan of a built-in unit
   function drawBuiltSheets(ctx, w, h, B, t, fs) {
     fs = fs || 1; const L = B.cfg.L, W = B.cfg.W, n = B.sheets.length, cols = Math.min(3, n) || 1, rows = Math.ceil(n / cols), pad = 14 * fs;
@@ -483,6 +538,6 @@
     });
   }
 
-  const api = { covePieces, drawBuiltSheets, builtTakeoff, drawWiring, LOADS, DEDICATED, sizeFor, wiring, wiringHouse, axes, boards, metal, packBars, checkMetal, optimizeBoards, tiles, optimizeTiles, drawTiles, electric, drawBoards, drawMetal, drawElectric };
+  const api = { drawBuiltFrame, covePieces, drawBuiltSheets, builtTakeoff, drawWiring, LOADS, DEDICATED, sizeFor, wiring, wiringHouse, axes, boards, metal, packBars, checkMetal, optimizeBoards, tiles, optimizeTiles, drawTiles, electric, drawBoards, drawMetal, drawElectric };
   if (node) module.exports = api; else root.Pro = Object.assign(root.Pro || {}, api);
 })(typeof window !== 'undefined' ? window : globalThis);
