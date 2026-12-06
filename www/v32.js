@@ -284,29 +284,61 @@
     }, { wide: true });
   }
   // ---- after a file comes in: show what the app read from it (boards, metal, hangers, tiles, thicknesses…) ----
+  // fill what an outside file left out, so every calculation works — and tell the user what was completed
+  function validateImport(rooms) {
+    const fx = [], C = A();
+    for (const r of rooms) {
+      const nm = r.name || '';
+      if (!r.height || r.height < 150) { r.height = r.height || 280; fx.push(nm + ': ' + t('height') + ' → ' + r.height); }
+      const H = r.ceiling && r.ceiling.hung;
+      if (H && H.on) { if (!(H.gap > 0)) { H.gap = 20; fx.push(nm + ': ' + t('hungGap') + ' → 20'); } if (!r.slabH) { r.slabH = r.height + H.gap; fx.push(nm + ': ' + t('slabH') + ' → ' + r.slabH); } }
+      if (r.ceiling && r.ceiling.design !== 'none') { if (!(r.ceiling.width > 0)) { r.ceiling.width = 60; fx.push(nm + ': ' + t('width') + ' 60'); } if (!(r.ceiling.drop > 0)) { r.ceiling.drop = 20; fx.push(nm + ': ' + t('drop') + ' 20'); } }
+      const st = r.lights && r.lights.strip; if (st && st.on && !(st.offset > 0)) { st.offset = 15; fx.push(nm + ': ' + t('coveT') + ' · offset 15'); }
+      for (const o of r.openings || []) { if (o.bottom == null) o.bottom = o.kind === 'door' ? 0 : 100; if (o.height != null && o.height + o.bottom > r.height) fx.push(nm + ': ⚠ ' + t(o.kind) + ' ' + o.width + '×' + o.height + ' > ' + t('netH')); }
+      // a curtain/accordion item in front of a wardrobe becomes the wardrobe's own door
+      for (const f of (r.furniture || []).slice()) {
+        if (!['wardrobe', 'bookshelf', 'tvUnit', 'builtin'].includes(f.type)) continue; f.opt = f.opt || {};
+        if (!f.opt.mat && /جبس|gyps/i.test(f.name || '')) { f.opt.mat = 'gypsum'; fx.push(f.name + ': ' + t('mat_gypsum')); }
+        const door = (r.furniture || []).find(c => c !== f && c.type === 'curtain' && Math.abs((c.w || 0) - f.w) < 15 && Math.hypot(c.x - f.x, c.y - f.y) < f.d + 25);
+        if (door) { f.opt.doorType = /أكورديون|accordion/i.test(door.name || '') ? 'accordion' : 'curtain'; r.furniture.splice(r.furniture.indexOf(door), 1); fx.push(f.name + ': ' + t('doorsType') + ' → ' + t('doorType_' + f.opt.doorType)); }
+      }
+    }
+    return fx;
+  }
+  function aiPlanHtml(ap) {
+    if (!ap || typeof ap !== 'object') return '';
+    const L = (a) => Array.isArray(a) ? a : [];
+    return `<details class="mcard aiplan" open><summary><b>🤖 ${t('aiPlanT')}</b></summary>${ap.summary ? `<p class="small">${esc(ap.summary)}</p>` : ''}
+      ${L(ap.steps).length ? `<h4>${t('aiSteps')}</h4><ol class="small steps">${L(ap.steps).map(x => `<li>${esc(x)}</li>`).join('')}</ol>` : ''}
+      ${L(ap.materials).length ? `<h4>${t('aiMaterials')}</h4><table class="res"><tbody>${L(ap.materials).map(m => `<tr><td>${esc(m.item || '')}${m.note ? `<br><small class="muted">${esc(m.note)}</small>` : ''}</td><td class="num"><b>${esc(m.qty == null ? '' : m.qty)}</b> ${esc(m.unit || '')}</td><td class="num small" dir="ltr">${esc(m.size || '')}</td></tr>`).join('')}</tbody></table>` : ''}
+      ${L(ap.notes).length ? `<h4>⚠ ${t('aiNotesT')}</h4><ul class="small">${L(ap.notes).map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}</details>`;
+  }
   function importSummary(rooms) {
     const C = A(), P = C.P, g = P.calc.gypsum, Pr = root.Pro;
     if (rooms.some(r => (r.ceiling && (r.ceiling.design !== 'none' || (r.ceiling.hung && r.ceiling.hung.on))) || (r.lights && r.lights.strip && r.lights.strip.on) || (r.ceilItems || []).length || (r.furniture || []).some(f => f.opt && f.opt.mat === 'gypsum'))) { P.calc.gypsum.on = true; C.saveProject(); }
-    const rows = rooms.filter(r => !r.outdoor).map(r => {
+    const fixes = validateImport(rooms); if (fixes.length) C.saveProject();
+    const cmp = (mine, ai) => ai == null ? '' : `<small class="${Math.abs(ai - mine) <= Math.max(1, mine * 0.1) ? 'ok' : 'bad'}"> · 🤖 ${ai}</small>`;
+    const rows = rooms.filter(r => !r.outdoor).map(r => { const AT = r.aiTakeoff || {};
       const po = Object.assign({ L: g.boardL || 240, W: g.boardW || 120 }, r.pro || {}), b = Pr.boards(r, po), m = Pr.metal(r, Object.assign({}, po, { boards: b.total, boardPlan: b }));
       const A2 = Math.abs(G().signedArea(r.corners)) / 1e4, fl = r.floor || { L: 60, W: 60 }, tiles = Math.ceil(A2 * 1e4 * 1.05 / ((fl.L || 60) * (fl.W || 60)));
       const H = r.ceiling && r.ceiling.hung, built = (r.furniture || []).filter(f => !f.hidden && ['wardrobe', 'bookshelf', 'tvUnit', 'builtin'].includes(f.type));
-      const bi = built.map(f => { const B = Pr.builtTakeoff(f, { L: g.boardL || 240, W: g.boardW || 120, roomH: r.height }); return esc(f.name) + ': ' + (B.gyp ? t('mat_gypsum') + ' ' + (f.opt.T || 10) + ' cm · <b>' + B.boards + '</b> ' + t('gypsumW') + ' · ' + B.trackBars + ' ' + t('trackW') + ' · ' + B.studBars + ' ' + t('studW') + ' · ' + B.beadBars + ' ' + t('cornerBead') : t('mat_wood') + ' ' + ((g.builtIn || {}).woodT || 18) + ' mm') + (B.shelves ? ' · ' + B.shelves + ' ' + t('shelvesW') : ''); });
+      const bi = built.map(f => { const B = Pr.builtTakeoff(f, { L: g.boardL || 240, W: g.boardW || 120, roomH: r.height }); const FA = f.aiTakeoff || {}; return esc(f.name) + ': ' + (B.gyp ? t('mat_gypsum') + ' ' + (f.opt.T || 10) + ' cm · <b>' + B.boards + '</b> ' + t('gypsumW') + cmp(B.boards, FA.gypsumBoards) + ' · ' + B.trackBars + ' ' + t('trackW') + ' · ' + B.studBars + ' ' + t('studW') + ' · ' + B.beadBars + ' ' + t('cornerBead') : t('mat_wood') + ' ' + ((g.builtIn || {}).woodT || 18) + ' mm') + (B.shelves ? ' · ' + B.shelves + ' ' + t('shelvesW') : ''); });
       return `<div class="mcard"><h4>🚪 ${esc(r.name)} — ${fmt(A2, 2)} m²</h4><table class="res"><tbody>
         <tr><td>${t('height')}</td><td class="num">${H && H.on ? `${fmt(r.slabH, 0)} − ${fmt(H.gap, 0)} = <b>${fmt(r.height, 0)}</b>` : fmt(r.height, 0)} cm</td></tr>
         <tr><td>${t('ceilDesign')}</td><td class="num">${t('cd_' + ((r.ceiling && r.ceiling.design) || 'none'))}${(r.ceilItems || []).length ? ' + ' + r.ceilItems.length + ' ' + t('tablosW') : ''}</td></tr>
-        <tr><td>${t('gypsumBoards')}</td><td class="num"><b>${b.total}</b> × ${po.L}×${po.W} · ${g.thick || 12.5} mm</td></tr>
-        <tr><td>${t('mtOmega')}</td><td class="num"><b>${m.lines.find(l => l.key === 'mtOmega').bars}</b> × ${m.o.bar}</td></tr>
+        <tr><td>${t('gypsumBoards')}</td><td class="num"><b>${b.total + (m.cove.boards || 0)}</b> × ${po.L}×${po.W} · ${g.thick || 12.5} mm${cmp(b.total + (m.cove.boards || 0), AT.gypsumBoards)}</td></tr>
+        <tr><td>${t('mtOmega')}</td><td class="num"><b>${m.lines.find(l => l.key === 'mtOmega').bars}</b> × ${m.o.bar}${cmp(m.lines.find(l => l.key === 'mtOmega').bars, AT.omegaBars)}</td></tr>
         ${m.two ? `<tr><td>${t('mtMain')}</td><td class="num"><b>${m.lines.find(l => l.key === 'mtMain').bars}</b> × ${m.o.bar}</td></tr>` : ''}
-        <tr><td>${t('cchTotal')}</td><td class="num"><b>${m.cch.total}</b> × ${m.cch.bar} (${m.cch.hBars} + ${m.cch.wallBars})</td></tr>
-        <tr><td>${t('mtHangers')}</td><td class="num"><b>${m.cch.hangers}</b> × ${fmt(m.cch.hangL, 0)} cm</td></tr>
+        <tr><td>${t('cchTotal')}</td><td class="num"><b>${m.cch.total}</b> × ${m.cch.bar} (${m.cch.hBars} + ${m.cch.wallBars})${cmp(m.cch.total, AT.cchBars)}</td></tr>
+        <tr><td>${t('mtHangers')}</td><td class="num"><b>${m.cch.hangers}</b> × ${fmt(m.cch.hangL, 0)} cm${cmp(m.cch.hangers, AT.hangers)}</td></tr>
         ${m.cove.len ? `<tr><td>💡 ${t('coveT')}</td><td class="num"><b>${m.cove.boards}</b> ${t('gypsumW')} · ${m.cove.trackBars} ${t('trackW')} · ${m.cove.studBars} ${t('studW')} (${fmt(m.cove.len / 100, 1)} m)</td></tr>` : ''}
         ${m.track.len ? `<tr><td>${t('trackT')}</td><td class="num"><b>${m.track.bars}</b> × ${m.track.bar}</td></tr>` : ''}
-        <tr><td>${t('floorTiles')}</td><td class="num"><b>${tiles}</b> × ${fl.L}×${fl.W}</td></tr>
+        <tr><td>${t('floorTiles')}</td><td class="num"><b>${tiles}</b> × ${fl.L}×${fl.W}${cmp(tiles, AT.floorTiles)}</td></tr>
         <tr><td>${t('openingsW')}</td><td class="num">${(r.openings || []).length} · ${t('sockets')} ${(r.sockets || []).length}</td></tr>
         <tr><td>${t('furniture')}</td><td class="num">${(r.furniture || []).length}</td></tr>
-        ${bi.length ? `<tr><td colspan="2"><small>🧱 ${bi.join('<br>')}</small></td></tr>` : ''}</tbody></table></div>`; }).join('');
-    C.sheet('📋 ' + t('importReadT'), `<p class="muted small">${t('importReadIntro')}</p>${rows}<div class="row end"><button class="btn pri" data-close>✓</button></div>`, null, { wide: true });
+        ${bi.length ? `<tr><td colspan="2"><small>🧱 ${bi.join('<br>')}</small></td></tr>` : ''}</tbody></table>${aiPlanHtml(r.aiPlan)}</div>`; }).join('');
+    const anyAI = rooms.some(r => r.aiTakeoff || (r.furniture || []).some(f => f.aiTakeoff));
+    C.sheet('📋 ' + t('importReadT'), `<p class="muted small">${t('importReadIntro')}</p>${anyAI ? `<p class="tipbox">🤖 ${t('aiCmpHint')}</p>` : ''}${fixes.length ? `<details class="mcard"><summary><b>🛠 ${t('autoFixedT')} (${fixes.length})</b></summary><ul class="small">${fixes.map(x => `<li>${esc(x)}</li>`).join('')}</ul></details>` : ''}${rows}<div class="row end"><button class="btn pri" data-close>✓</button></div>`, null, { wide: true });
   }
   // ---- importing a project file (e.g. designed in another chat): new project, or merge into the open one keeping chosen furniture ----
   function importSheet(raw, asNew) {
@@ -398,8 +430,8 @@
       if (r.openings.length) lines.push((ar ? 'الفتحات: ' : 'Openings: ') + r.openings.map(o => `${o.kind} ${ar ? 'على' : 'on'} ${o.wall} ${ar ? 'يبدأ بعد' : 'starting'} ${o.fromWallStart_cm} ${ar ? 'من بداية الجدار' : 'from wall start'}, ${o.width_cm}×${o.height_cm}${o.sill_cm ? (ar ? ' جلسة ' : ' sill ') + o.sill_cm : ''}`).join(' · '));
       if (r.furniture.length) lines.push((ar ? 'الأثاث الحالي: ' : 'Existing furniture: ') + r.furniture.map(f => `${f.name} ${f.w_cm}×${f.d_cm}×${f.h_cm} @(${f.x_cm},${f.y_cm}) ${f.rotation_deg}°`).join(' · '));
     }
-    lines.push('', ar ? '## المطلوب\nصمّم فرش وديكور هذا المكان بأفضل استغلال للمساحة: اقترح قطع الأثاث بمقاساتها ومكان كل قطعة (الجدار والمسافة من بداية الجدار)، الألوان والخامات، الإضاءة، والستائر والإكسسوارات، مع ترك ممرات حركة لا تقل عن 80 سم وعدم سد الأبواب والشبابيك.'
-      : '## Task\nDesign the furniture and decor for this space with the best use of space: propose each piece with its size and position (wall and distance from the wall start), colours and materials, lighting, curtains and accessories. Keep walkways ≥ 80 cm and never block doors or windows.');
+    lines.push('', ar ? '## المطلوب\nصمّم فرش وديكور هذا المكان بأفضل استغلال للمساحة: اقترح قطع الأثاث بمقاساتها ومكان كل قطعة (الجدار والمسافة من بداية الجدار)، الألوان والخامات، الإضاءة، والستائر والإكسسوارات، مع ترك ممرات حركة لا تقل عن 80 سم وعدم سد الأبواب والشبابيك.\nإذا أعدت ملفاً: عدّل project.mhmplan.json حسب AI-GUIDE.md وأرجعه كاملاً بصيغة JSON — التطبيق يحسب الألواح والحديد والحمالات والبلاط بنفسه.'
+      : '## Task\nDesign the furniture and decor for this space with the best use of space: propose each piece with its size and position (wall and distance from the wall start), colours and materials, lighting, curtains and accessories. Keep walkways ≥ 80 cm and never block doors or windows.\nIf you return a file: edit project.mhmplan.json following AI-GUIDE.md and return the whole JSON — the app recalculates boards, metal, hangers and tiles itself.');
     return lines.join('\n');
   }
   function planWithDims(rooms, w, h) {
@@ -414,6 +446,53 @@
     furniture: '{ type, name, w, d, h, z, x, y, rot, color, hidden, opt }. Built-ins (type wardrobe|bookshelf|tvUnit|builtin) opt: { mat: wood|gypsum, T side thickness cm, sections, secKinds "hang,shelves,drawers,hang2,hangShelves,drawersHang,drawersShelves,open,tv", shelves, shelfMat wood|gypsum|glass, drawers, doorType hinged|sliding|accordion|curtain|none, doors, led, ledShelves, ledColor warm|neutral|cool }',
     sockets: '{ kind socket|socket2|switch|switch2|tvPoint|netPoint|acPoint|usb|heaterPoint|ovenPoint|washerPoint|power3, wall index, right cm from wall start, z height, gangs, ctrl:[spots|hidden|profile|magnetic|chandelier|ceilingLight|wallLight|fan|outdoorLight|heater|bell|other], swType normal|twoWay|dimmer|smart, outlets, usbA, usbC, plug uk|schuko|universal|us, outdoor, note, load W, dedicated }',
   };
+  // full brief for an outside AI: what to write so the app understands what is installed, and the installation rules the app follows
+  function aiGuide() {
+    const C = A(), g = C.P.calc.gypsum, D = (root.Ceil && root.Ceil.DESIGNS || []).join(', '), TB = (root.Ceil && root.Ceil.TABLOS || []).join(', ');
+    return `# MHM Plan — guide for AI (read before editing the project)
+هذا الملف يشرح للذكاء الاصطناعي كيف يكتب ملف المشروع حتى يفهمه تطبيق MHM Plan ويحسب منه كل شيء.
+
+## 1. What to return
+- Return the WHOLE project file (project.mhmplan.json) as JSON. Keep every id and every field you do not change. Units: cm. Plan coordinates: x right, y up; room corners counter-clockwise; walls are corner i → corner i+1 (codes A→B, B→C…).
+- Do NOT write quantities into the model. Describe WHAT is built (geometry + options below); the app computes boards, metal, hangers, tiles itself from the drawing.
+- Optional: you may add your own estimate as \`aiTakeoff\` (see §6). The app compares it with its own calculation and shows the differences — the app's numbers are used.
+
+## 2. Room
+\`{ id, name, type, height, slabH, corners:[{x,y}], labels, openings:[{kind:"door|window|opening", wall, right, width, height, bottom, top}], floor:{pattern,L,W,color}, wallColor, ceilColor, cladding, lights, ceiling, ceilItems, ledLines, furniture, sockets, pro }\`
+- height = CLEAR height under the gypsum ceiling. If there is a suspended ceiling: \`ceiling.hung = { on: true, gap }\` (gap = concrete slab to gypsum) and \`slabH = height + gap\`.
+- openings.right = distance from the wall start (cm); bottom = sill height; height + bottom must be ≤ height.
+
+## 3. Gypsum ceiling
+- \`ceiling = { design, width, drop, hung }\` — design one of: ${D}. width = band width of the frame, drop = how far the band hangs below the ceiling.
+- Floating panels (tablo): \`ceilItems: [{ id, shape, x, y, w, d, drop, thick, rot, led:{on}, spots:{n} }]\` — shape one of: ${TB}.
+- Hidden light: \`lights.strip = { on, offset, color, profile: "cove" }\`. With design "none" the app builds a small dropped profile along the walls: soffit = offset (from wall) + drop 12 + lip 6 hiding the LED. With a frame design the LED sits behind the lip of the frame.
+- LED profile lines cut into the gypsum: \`ledLines: [{ pts:[{x,y}], closed, color, width }]\`.
+- Spots: \`lights.spots = { on, mode: count|grid|corners, count, size, color, shape }\`. Magnetic: \`lights.magnetic = { on, layout: perimeter|lines|drawn, offset, lines, mount }\`.
+
+## 4. Installation rules the app applies (so your design should respect them)
+- Boards ${g.boardL || 240}×${g.boardW || 120} cm, ${g.thick || 12.5} mm. Settings per room in \`pro\`: \`{ L, W, dir 0|1, stagger, fewJoints, omegaDir "para"|"perp", omegaW, furGap, mainGap, hangGap, system "omega"|"twoLevel", cchBar, trackBar, hangL, hangNearWall }\`.
+- Every joint between two boards falls on the CENTRE of an omega (half the omega face carries each board). Omega spacing ≤ furGap (30–60 cm).
+- Hangers every hangGap (≈ 80–120 cm) along the omega/main runners; hanger length = drop + 10 cm, cut from C-channel bars (${(g.cch && g.cch.bar) || 300} cm). C-channel also runs around the whole wall perimeter.
+- A line longer than one bar is a full bar + an added piece (spliced).
+- Curved edges of designs use track.
+
+## 5. Built-in units (wardrobe, shelves, TV unit, niche) — furniture with opt
+\`{ type: "wardrobe|bookshelf|tvUnit|builtin", name, w, d, h, x, y, rot, wall, along, opt: { mat: "gypsum"|"wood", T: 10, sections, secKinds: "hang,shelves,drawers,hang2,hangShelves,drawersHang,drawersShelves,open,tv", shelves, shelfMat: "wood"|"gypsum"|"glass", drawers, doorType: "hinged|sliding|accordion|curtain|none", doors, led, ledShelves, ledColor } }\`
+- Gypsum units are built like drywall partitions: every side/divider = U-track at floor + top, C-studs at the front edge and against the wall, TWO boards (left + right) + a front strip, corner bead on both front corners. The wall is the back. If the unit is lower than the ceiling it gets a gypsum top. Gypsum shelves are small frames; wood/glass shelves sit on metal angles.
+- Put the door on the unit itself (opt.doorType), not as a separate curtain item.
+
+## 6. Optional estimate for comparison
+\`"aiTakeoff": { "gypsumBoards": n, "omegaBars": n, "cchBars": n, "hangers": n, "trackBars": n, "studBars": n, "cornerBead": n, "floorTiles": n }\` on a room, or on a built-in furniture item (\`{ gypsumBoards, trackBars, studBars, cornerBead }\`).
+
+## 7. Tell the installer what you designed (shown in the app and printed on the execution sheets)
+On every room add \`aiPlan\`:
+\`"aiPlan": { "summary": "what was designed and why (1–3 sentences)", "steps": ["installation steps in order, with the key measurements"], "materials": [{ "item": "…", "qty": n, "unit": "pc|bar|m|m2|box", "size": "e.g. 240×120×12.5 mm / 300 cm", "note": "where it goes" }], "notes": ["important site notes: levels, heights, what to check before closing the ceiling"] }\`
+Write it in the user's language (Arabic). Base every quantity on the exact measurements of the room. The app shows your list next to its own take-off so both can be checked.
+
+## 8. Electrical points
+\`sockets: [{ kind, wall, right, z, gangs, ctrl:[spots|hidden|profile|magnetic|chandelier|ceilingLight|wallLight|fan|outdoorLight|heater|bell|other], swType, outlets, usbA, usbC, plug, outdoor, note, load, dedicated }]\`
+`;
+  }
   // what goes into the AI file (the user picks)
   const PACK_DEF = { furn: true, openings: true, ceiling: true, finishes: true, prompt: true };
   const packOpt = () => Object.assign({}, PACK_DEF, A().LS.get('aiPackOpt', {}) || {});
@@ -439,7 +518,7 @@
     const PT = () => fullPrompt(spec, scope, o);
     const base = (scope === 'house' ? P.name : r.name) + ' - AI', rtl = root.I18n.lang === 'ar';
     if (fmtK === 'json') return { blob: new Blob([JSON.stringify(Object.assign({ instructions: PT(), appFormat: FORMAT_GUIDE }, spec), null, 1)], { type: 'application/json' }), name: base + '.json', mime: 'application/json' };
-    if (fmtK === 'md') return { blob: new Blob([PT() + '\n\n```json\n' + JSON.stringify(spec) + '\n```\n'], { type: 'text/markdown' }), name: base + '.md', mime: 'text/markdown' };
+    if (fmtK === 'md') return { blob: new Blob([PT() + '\n\n' + aiGuide() + '\n\n```json\n' + JSON.stringify(spec) + '\n```\n'], { type: 'text/markdown' }), name: base + '.md', mime: 'text/markdown' };
     if (fmtK === 'png') {
       const plan = planWithDims(rooms, 2000, 1500), lines = PT().split('\n'), H = 1500 + 40 + lines.length * 34, c = document.createElement('canvas'); c.width = 2000; c.height = H; const x = c.getContext('2d');
       x.fillStyle = '#fff'; x.fillRect(0, 0, 2000, H); x.drawImage(plan, 0, 0); x.fillStyle = '#0f172a'; x.direction = rtl ? 'rtl' : 'ltr'; x.textAlign = rtl ? 'right' : 'left'; x.textBaseline = 'top';
@@ -463,10 +542,13 @@
   async function packFile(scope, fmtK, r, D) {
     const C = A(), o = packOpt();
     if (fmtK === 'copy') { const spec = houseSpec(filtered(scope === 'house' ? C.P.rooms : [r], o)); try { await navigator.clipboard.writeText(fullPrompt(spec, scope, o)); C.toast('✓ ' + t('copied')); } catch (e) { C.toast('✕'); } return; }
+    if (fmtK === 'guide') { try { await navigator.clipboard.writeText(aiGuide()); C.toast('✓ ' + t('copied'), 2500); } catch (e) { /* */ } return D ? D.save(new Blob([aiGuide()], { type: 'text/markdown' }), 'AI-GUIDE.md', 'text/markdown') : null; }
     if (fmtK === 'zip') {
       const files = []; for (const k of ['png', 'pdf', 'json']) { const f = await packBlob(scope, k, r, o); files.push({ name: f.name, data: new Uint8Array(await f.blob.arrayBuffer()) }); }
       const base = (scope === 'house' ? C.P.name : r.name) + ' - AI';
       files.push({ name: (root.I18n.lang === 'ar' ? 'اقرأني' : 'README') + '.txt', data: new TextEncoder().encode(t('zipReadme')) });
+      files.push({ name: 'AI-GUIDE.md', data: new TextEncoder().encode(aiGuide()) });
+      files.push({ name: 'project.mhmplan.json', data: new TextEncoder().encode(JSON.stringify(scope === 'house' ? C.P : Object.assign({}, C.P, { rooms: [r] }), null, 1)) });
       const nm = D ? D.name() : base; files.forEach(f => { f.name = f.name.replace(base, nm); });
       return D ? D.save(zip(files), nm + '.zip', 'application/zip') : C.saveOrShare(zip(files), base + '.zip', 'application/zip');
     }
@@ -505,6 +587,7 @@
         <button class="dest" data-pk="html"><span>🌐</span><b>HTML</b><small>${t('openAnywhere')}</small></button>
         <button class="dest" data-pk="md"><span>📝</span><b>Markdown</b><small>${t('textPrompt')}</small></button>
         <button class="dest" data-pk="copy"><span>⧉</span><b>${t('copyPrompt')}</b><small>ChatGPT · Claude · Gemini</small></button>
+        <button class="dest" data-pk="guide"><span>📘</span><b>${t('aiGuideT')}</b><small>${t('aiGuideSub')}</small></button>
       </div><p class="tipbox">💡 ${t('aiPackTip')}</p>`, (b) => {
       $$('[data-sc]', b).forEach(x => x.onclick = () => { scope = x.dataset.sc; $$('[data-sc]', b).forEach(y => y.classList.toggle('on', y === x)); });
       $$('[data-po2]', b).forEach(x => x.onchange = () => { const v = packOpt(); v[x.dataset.po2] = x.checked; C.LS.set('aiPackOpt', v); });
@@ -698,5 +781,5 @@ Return ONLY JSON:
   let pend = 0;
   const watch = () => { const el = document.getElementById('page-rooms'); if (el) new MutationObserver(() => { cancelAnimationFrame(pend); pend = requestAnimationFrame(() => { try { after(); } catch (e) { console.error(e); } }); }).observe(el, { childList: true, subtree: true }); setTimeout(after, 500); };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', watch); else watch();
-  root.V32 = { importSummary, snapshot, versionsSheet, importSheet, exportDialog, savePathSheet, writeToSavePath, spLabel: () => (SP().mode === 'none' ? '' : spLabel()), zip, packBlob, action, after, syncAll, syncSheet, aiPackSheet, furnishSheet, materialsSheet, scanFurnSheet, roomSpec, promptText, hashOf, placeItems };
+  root.V32 = { aiPlanHtml, aiGuide, importSummary, snapshot, versionsSheet, importSheet, exportDialog, savePathSheet, writeToSavePath, spLabel: () => (SP().mode === 'none' ? '' : spLabel()), zip, packBlob, action, after, syncAll, syncSheet, aiPackSheet, furnishSheet, materialsSheet, scanFurnSheet, roomSpec, promptText, hashOf, placeItems };
 })(window);

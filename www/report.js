@@ -116,6 +116,12 @@
       [t('cchForWalls'), m.cch.wallBars + ' × ' + m.cch.bar, G.fmtNum(m.cch.perim / 100, 1) + ' m'],
       [t('mtHangers'), String(m.cch.hangers), t('hangGap') + ' ' + G.fmtNum(m.o.hangGap, 0)],
     ]).concat(m.cove.len ? [[t('coveT'), m.cove.boards + ' ' + t('u_pc') + ' ' + t('gypsumW'), G.fmtNum(m.cove.len / 100, 1) + ' m · ' + m.cove.trackBars + ' ' + t('trackW') + ' + ' + m.cove.studBars + ' ' + t('studW')]] : []).concat(m.track.len ? [[t('trackT'), m.track.bars + ' × ' + m.track.bar, G.fmtNum(m.track.len / 100, 1) + ' m']] : []).concat(m.lines.filter(l => ['mtScrews', 'mtAnchors', 'mtStuds'].includes(l.key) && l.count).map(l => [t(l.key), String(l.count), ''])), { size: 18 });
+    const ap = r.aiPlan; if (ap && typeof ap === 'object') {
+      doc.newPage(); doc.heading('🤖 ' + t('aiPlanT'), 2); if (ap.summary) doc.text(String(ap.summary), { size: 18 });
+      if (Array.isArray(ap.steps) && ap.steps.length) { doc.heading(t('aiSteps'), 3); ap.steps.forEach((x, i) => doc.text((i + 1) + '. ' + x, { size: 17 })); }
+      if (Array.isArray(ap.materials) && ap.materials.length) { doc.heading(t('aiMaterials'), 3); doc.table([{ label: t('item'), w: 3 }, { label: t('qty'), w: 1.2, num: 1 }, { label: t('size'), w: 2, num: 1 }], ap.materials.map(m => [String(m.item || '') + (m.note ? ' — ' + m.note : ''), (m.qty == null ? '' : m.qty) + ' ' + (m.unit || ''), String(m.size || '')]), { size: 17 }); }
+      if (Array.isArray(ap.notes) && ap.notes.length) { doc.heading('⚠ ' + t('aiNotesT'), 3); ap.notes.forEach(x => doc.text('• ' + x, { size: 17 })); }
+    }
     proPages(doc, r, { tBoards: true, tMetal: true }, t);
     doc.finish(t); return doc;
   }

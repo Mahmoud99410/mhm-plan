@@ -1,6 +1,6 @@
 {
   "name": "mhm-plan",
-  "version": "3.6.1",
+  "version": "3.6.2",
   "description": "MHM Plan — house floor plans in cm, 3D view, wall elevations and material quantities (tiles, gypsum board, paint…)",
   "main": "main.js",
   "author": "Mahmoud",
