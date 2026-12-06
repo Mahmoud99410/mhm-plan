@@ -1352,14 +1352,28 @@
   // what this one unit needs, from its real size
   function builtSummary(f, o) {
     if (!window.Pro || !Pro.builtTakeoff) return '';
-    const B = Pro.builtTakeoff(Object.assign({}, f, { opt: o })), g = P.calc.gypsum, bL = g.boardL || 240, bW = g.boardW || 120, bar = (g.omega && g.omega.bar) || 300;
+    const rr = roomView && room(roomView), g = P.calc.gypsum, bi = g.builtIn || {};
+    const B = Pro.builtTakeoff(Object.assign({}, f, { opt: o }), { L: g.boardL || 240, W: g.boardW || 120, roomH: rr ? rr.height : 0, studBar: bi.studBar || 300, trackBar: bi.trackBar || 300 });
     const rows = [];
-    if (B.gyp) rows.push([t('builtInBoards'), Math.ceil(B.area * 1.12 * 1e4 / (bL * bW)) + ' × ' + bL + '×' + bW, G.fmtNum(B.area, 2) + ' m²'], [t('builtInFrame'), Math.ceil(B.frame * 1.05 / bar) + ' × ' + bar + ' cm', G.fmtNum(B.frame / 100, 1) + ' m'], [t('cornerBead'), Math.ceil(B.bead * 1.05 / 300) + ' × 300 cm', G.fmtNum(B.bead / 100, 1) + ' m'], [t('screwsGypsum'), Math.ceil(B.area * 1e4 / (bL * bW) * 25) + ' ' + t('u_pc'), '']);
-    if (B.shelves) rows.push([t('shelvesW') + ' (' + t('shelfMat_' + (B.shelfMat || 'wood')) + ')', B.shelves + ' × ' + Math.round(B.sw) + '×' + Math.round(f.d - 3), B.shelfMat === 'wood' ? '18 mm' : B.shelfMat === 'glass' ? '8 mm' : '']);
+    if (B.gyp) {
+      rows.push(['<b>' + t('builtInBoards') + '</b>', `<b>${B.boards}</b> × ${B.cfg.L}×${B.cfg.W}`, G.fmtNum(B.area, 2) + ' m² · ' + t('wastePct') + ' ' + G.fmtNum(B.waste, 0) + '%']);
+      rows.push([t('builtInTrack'), `<b>${B.trackBars}</b> × ${B.cfg.trackBar}`, G.fmtNum((B.track + B.wallTrack) / 100, 1) + ' m']);
+      rows.push([t('builtInStud'), `<b>${B.studBars}</b> × ${B.cfg.studBar}`, G.fmtNum(B.stud / 100, 1) + ' m']);
+      rows.push([t('cornerBead'), `<b>${B.beadBars}</b> × 300`, G.fmtNum(B.bead / 100, 1) + ' m']);
+      if (B.angle) rows.push([t('shelfAngles'), `<b>${B.angleBars}</b> × 300`, G.fmtNum(B.angle / 100, 1) + ' m']);
+      rows.push([t('builtInScrews'), (B.screwsG + B.screwsM) + ' ' + t('u_pc'), B.screwsG + ' + ' + B.screwsM]);
+    }
+    if (B.shelves) rows.push([t('shelvesW') + ' (' + t('shelfMat_' + (B.shelfMat || 'wood')) + ')', B.shelves + ' × ' + Math.round(B.sw) + '×' + Math.round(f.d - 3), B.shelfMat === 'wood' ? (bi.woodT || 18) + ' mm' : B.shelfMat === 'glass' ? '8 mm' : '']);
     if (B.rods) rows.push([t('railsW'), B.rods + ' × ' + Math.round(B.sw) + ' cm', '']);
     if (B.led) rows.push([t('furnLed'), G.fmtNum(B.led / 100, 2) + ' m', '']);
     if (B.doorArea) rows.push([t('doorsType') + ': ' + t('doorType_' + B.doorType), G.fmtNum(B.doorArea, 2) + ' m²', '']);
-    return `<div class="mcard"><h4>🧾 ${t('unitNeeds')}</h4><table class="res"><tbody>${rows.map(r => `<tr><td>${r[0]}</td><td class="num" dir="ltr">${r[1]}</td><td class="num muted small">${r[2]}</td></tr>`).join('')}</tbody></table>${B.gyp ? `<p class="muted small">${t('gypThick')}: ${(g.thick || 12.5)} mm · ${t('sideT')}: ${o.T || 10} cm</p>` : ''}</div>`;
+    const parts = {}; B.pieces.forEach(p => { const k = p.name + '|' + Math.round(Math.max(p.a, p.b)) + '×' + Math.round(Math.min(p.a, p.b)); parts[k] = (parts[k] || 0) + 1; });
+    return `<div class="mcard"><h4>🧾 ${t('unitNeeds')}</h4>
+      ${B.gyp ? `<p class="muted small">🏗 ${t('builtHow').replace('{n}', B.n + 1).replace('{T}', B.T)}</p>` : ''}
+      <table class="res"><tbody>${rows.map(r => `<tr><td>${r[0]}</td><td class="num" dir="ltr">${r[1]}</td><td class="num muted small">${r[2]}</td></tr>`).join('')}</tbody></table>
+      ${B.gyp ? `<details><summary><b>✂ ${t('cutListT')}</b> (${B.pieces.length} ${t('piecesW')})</summary><table class="res"><tbody>${Object.keys(parts).map(k => { const [nm, sz] = k.split('|'); return `<tr><td>${t(nm)}</td><td class="num" dir="ltr">${sz}</td><td class="num">× ${parts[k]}</td></tr>`; }).join('')}</tbody></table></details>
+        <div class="row"><button class="btn" data-a="builtSheets" data-f="${f.id}">🗺 ${t('builtSheetsT')}</button></div>
+        <p class="muted small">${t('gypThick')}: ${(g.thick || 12.5)} mm · ${t('sideT')}: ${B.T} cm</p>` : ''}</div>`;
   }
   function autoSections(f, o) { return Math.max(1, Math.round(f.w / (f.type === 'wardrobe' ? 80 : 90))); }
   function secKindsOf(f, o, n) { const a = String(o.secKinds || '').split(',').filter(Boolean); return Array.from({ length: n }, (_, i) => a[i] || (f.type === 'wardrobe' ? (i === 0 ? 'hang' : i === n - 1 && n > 2 ? 'drawers' : i % 2 ? 'shelves' : 'hang') : f.type === 'tvUnit' ? (i === Math.floor(n / 2) ? 'tv' : 'shelves') : 'shelves')); }
@@ -2148,7 +2162,7 @@
       ${qSub('gypsum.tape', t('tape'), qNum(t('mPerM2'), 'gypsum.tape.rate') + qNum(t('rollM'), 'gypsum.tape.roll') + qPrice('gypsum.tape.price', 'u_roll'))}
       ${qSub('gypsum.compound', t('compound'), qNum(t('kgPerM2'), 'gypsum.compound.rate') + qNum(t('bag'), 'gypsum.compound.bag') + qPrice('gypsum.compound.price', 'u_bag'))}
       <div class="g2"><label class="fld"><span>${t('gypThick')}</span><select data-q="gypsum.thick" data-num>${[9.5, 12.5, 15, 18].map(v => `<option value="${v}" ${(+c.gypsum.thick || 12.5) === v ? 'selected' : ''}>${v} mm</option>`).join('')}</select></label><label class="fld"><span>${t('woodThick')}</span><select data-q="gypsum.builtIn.woodT" data-num>${[16, 18, 25].map(v => `<option value="${v}" ${(+(c.gypsum.builtIn || {}).woodT || 18) === v ? 'selected' : ''}>${v} mm</option>`).join('')}</select></label></div>
-      <h4>🧱 ${t('builtInT')}</h4><p class="muted small">${t('builtInQHint')}</p><div class="g2">${numField(t('cornerBead') + ' (' + S.currency + '/' + t('u_bar') + ')', (c.gypsum.builtIn || {}).beadPrice || 0, 'data-q="gypsum.builtIn.beadPrice"', { cls: 'price' })}${numField(t('woodShelves') + ' (' + S.currency + '/' + t('u_pc') + ')', (c.gypsum.builtIn || {}).shelfPrice || 0, 'data-q="gypsum.builtIn.shelfPrice"', { cls: 'price' })}</div>
+      <h4>🧱 ${t('builtInT')}</h4><p class="muted small">${t('builtInQHint')}</p><div class="g2">${numField(t('cornerBead') + ' (' + S.currency + '/' + t('u_bar') + ')', (c.gypsum.builtIn || {}).beadPrice || 0, 'data-q="gypsum.builtIn.beadPrice"', { cls: 'price' })}${numField(t('woodShelves') + ' (' + S.currency + '/' + t('u_pc') + ')', (c.gypsum.builtIn || {}).shelfPrice || 0, 'data-q="gypsum.builtIn.shelfPrice"', { cls: 'price' })}${numField(t('builtInTrack') + ' (' + S.currency + '/' + t('u_bar') + ')', (c.gypsum.builtIn || {}).trackPrice || 0, 'data-q="gypsum.builtIn.trackPrice"', { cls: 'price' })}${numField(t('builtInStud') + ' (' + S.currency + '/' + t('u_bar') + ')', (c.gypsum.builtIn || {}).studPrice || 0, 'data-q="gypsum.builtIn.studPrice"', { cls: 'price' })}${numField(t('shelfAngles') + ' (' + S.currency + '/' + t('u_bar') + ')', (c.gypsum.builtIn || {}).anglePrice || 0, 'data-q="gypsum.builtIn.anglePrice"', { cls: 'price' })}</div>
       ${c.gypsum.detailed ? '' : qSub('gypsum.hangers', t('hangers'), qNum(t('perM2pcs'), 'gypsum.hangers.rate') + qPrice('gypsum.hangers.price', 'u_pc'))}
       <div class="row"><button class="tb" data-a="openLib" data-lib="boards">📚 ${t('fromLibrary')}</button></div>
       ${roomSel('gypsum', ['ceiling', 'walls'])}`)}
@@ -2351,7 +2365,7 @@
       <div class="chips" id="sTypes">${typesHtml()}</div>
       <div class="row"><input id="sTypeIn" class="grow" placeholder="${t('typeName')}"><button class="btn" id="sTypeAdd">＋ ${t('addType')}</button></div>
       <div class="row end"><button class="btn" data-close>${t('cancel')}</button><button class="btn pri" id="sOk">${t('save')}</button></div>
-      <p class="muted center">MHM Plan v3.6.0</p>`, (b, close) => {
+      <p class="muted center">MHM Plan v3.6.1</p>`, (b, close) => {
       let col = S.colColor; const types = clone(S.types || []);
       const setCol = c => { col = c; $('#sColC', b).value = c; $$('.swatch', b).forEach(x => x.classList.toggle('on', x.dataset.c === c)); };
       $$('.swatch', b).forEach(x => x.onclick = () => setCol(x.dataset.c));
@@ -2452,6 +2466,15 @@
         case 'myColorsEdit': sheet('🎨 ' + t('myColorsT'), `<div id="mcL"></div>`, (b) => { const draw = () => { $('#mcL', b).innerHTML = (S.myColors || []).map((x, i) => `<div class="op"><span class="swatch-mini" style="background:${x.c}"></span><b>${esc(x.n || '')}</b><code>${x.c}</code><span class="grow"></span><button class="tb" data-mcr="${i}">✎</button><button class="tb" data-mcd="${i}">🗑</button></div>`).join('') || '<p class="muted">—</p>';
             $$('[data-mcd]', b).forEach(y => y.onclick = () => { S.myColors.splice(+y.dataset.mcd, 1); LS.set('settings', S); draw(); renderAll(); });
             $$('[data-mcr]', b).forEach(y => y.onclick = () => { const x = S.myColors[+y.dataset.mcr], n = prompt(t('colorNameAsk'), x.n || ''); if (n != null) { x.n = n.trim(); LS.set('settings', S); draw(); } }); }; draw(); }); break;
+        case 'builtSheets': { const rr = room(roomView), f = rr && rr.furniture.find(x => x.id === a.dataset.f); if (!f) break; const g = P.calc.gypsum, bi = g.builtIn || {};
+          const B = Pro.builtTakeoff(f, { L: g.boardL || 240, W: g.boardW || 120, roomH: rr.height, studBar: bi.studBar || 300, trackBar: bi.trackBar || 300 });
+          const draw = (c, w, h, fs) => Pro.drawBuiltSheets(c.getContext('2d'), w, h, B, t, fs);
+          sheet('🗺 ' + t('builtSheetsT') + ' — ' + esc(f.name), `<p class="muted small">${B.boards} × ${B.cfg.L}×${B.cfg.W} · ${t('wastePct')} ${G.fmtNum(B.waste, 0)}%</p><canvas id="bsC" style="width:100%;background:#fff;border-radius:10px"></canvas>
+            <div class="legend"><span><i style="background:#bfdbfe"></i>${t('bpFaceSide')}</span><span><i style="background:#fde68a"></i>${t('bpFront')}</span><span><i style="background:#bbf7d0"></i>${t('bpTopFace')}</span><span><i style="background:#fbcfe8"></i>${t('bpShelfFace')}</span></div>
+            <div class="row end"><button class="btn pri" id="bsExp">📤 ${t('exportT')}</button></div>`, (b) => {
+            const c = $('#bsC', b), W0 = c.clientWidth || 360, rows = Math.ceil(B.sheets.length / Math.min(3, B.sheets.length || 1)); c.width = W0 * 2; c.height = Math.round(W0 * 2 * 0.5 * rows / Math.max(1, Math.min(3, B.sheets.length) / 2)); draw(c, c.width, c.height, 2);
+            $('#bsExp', b).onclick = () => window.V32.exportDialog({ name: P.name + ' - ' + f.name + ' - ' + t('builtSheetsT'), formats: ['png', 'pdf'], build: async fk => { const big = document.createElement('canvas'); big.width = 2000; big.height = Math.max(900, rows * 700); draw(big, big.width, big.height, 2.2); if (fk === 'png') return new Promise(r2 => big.toBlob(r2, 'image/png')); const doc = new Report.Doc(S.lang === 'ar', f.name, 'MHM Plan'); doc.heading('🗺 ' + t('builtSheetsT') + ' — ' + f.name, 1); doc.image(big, 1100, Math.round(1100 * big.height / big.width)); doc.finish(t); return Report.output(doc, 'pdf', f.name, S.lang === 'ar'); } });
+          }, { wide: true }); break; }
         case 'hideFurn': { const rr = room(roomView); commit(() => { const f = rr.furniture.find(f => f.id === a.dataset.f); f.hidden = !f.hidden; }); break; }
         case 'v3corner': if (window.View3D) { window.View3D.gotoCorner(+a.dataset.d); } break;
         case 'editFurn': { const rr = room(roomView); furnSheet(rr, rr.furniture.find(f => f.id === a.dataset.f)); break; }

@@ -286,11 +286,12 @@
   // ---- after a file comes in: show what the app read from it (boards, metal, hangers, tiles, thicknesses…) ----
   function importSummary(rooms) {
     const C = A(), P = C.P, g = P.calc.gypsum, Pr = root.Pro;
+    if (rooms.some(r => (r.ceiling && (r.ceiling.design !== 'none' || (r.ceiling.hung && r.ceiling.hung.on))) || (r.lights && r.lights.strip && r.lights.strip.on) || (r.ceilItems || []).length || (r.furniture || []).some(f => f.opt && f.opt.mat === 'gypsum'))) { P.calc.gypsum.on = true; C.saveProject(); }
     const rows = rooms.filter(r => !r.outdoor).map(r => {
       const po = Object.assign({ L: g.boardL || 240, W: g.boardW || 120 }, r.pro || {}), b = Pr.boards(r, po), m = Pr.metal(r, Object.assign({}, po, { boards: b.total, boardPlan: b }));
       const A2 = Math.abs(G().signedArea(r.corners)) / 1e4, fl = r.floor || { L: 60, W: 60 }, tiles = Math.ceil(A2 * 1e4 * 1.05 / ((fl.L || 60) * (fl.W || 60)));
       const H = r.ceiling && r.ceiling.hung, built = (r.furniture || []).filter(f => !f.hidden && ['wardrobe', 'bookshelf', 'tvUnit', 'builtin'].includes(f.type));
-      const bi = built.map(f => { const B = Pr.builtTakeoff(f); return esc(f.name) + ': ' + (B.gyp ? t('mat_gypsum') + ' ' + (f.opt.T || 10) + ' cm · ' + Math.ceil(B.area * 1.12 * 1e4 / ((g.boardL || 240) * (g.boardW || 120))) + ' ' + t('u_pc') : t('mat_wood') + ' ' + ((g.builtIn || {}).woodT || 18) + ' mm') + (B.shelves ? ' · ' + B.shelves + ' ' + t('shelvesW') : ''); });
+      const bi = built.map(f => { const B = Pr.builtTakeoff(f, { L: g.boardL || 240, W: g.boardW || 120, roomH: r.height }); return esc(f.name) + ': ' + (B.gyp ? t('mat_gypsum') + ' ' + (f.opt.T || 10) + ' cm · <b>' + B.boards + '</b> ' + t('gypsumW') + ' · ' + B.trackBars + ' ' + t('trackW') + ' · ' + B.studBars + ' ' + t('studW') + ' · ' + B.beadBars + ' ' + t('cornerBead') : t('mat_wood') + ' ' + ((g.builtIn || {}).woodT || 18) + ' mm') + (B.shelves ? ' · ' + B.shelves + ' ' + t('shelvesW') : ''); });
       return `<div class="mcard"><h4>🚪 ${esc(r.name)} — ${fmt(A2, 2)} m²</h4><table class="res"><tbody>
         <tr><td>${t('height')}</td><td class="num">${H && H.on ? `${fmt(r.slabH, 0)} − ${fmt(H.gap, 0)} = <b>${fmt(r.height, 0)}</b>` : fmt(r.height, 0)} cm</td></tr>
         <tr><td>${t('ceilDesign')}</td><td class="num">${t('cd_' + ((r.ceiling && r.ceiling.design) || 'none'))}${(r.ceilItems || []).length ? ' + ' + r.ceilItems.length + ' ' + t('tablosW') : ''}</td></tr>
@@ -299,6 +300,7 @@
         ${m.two ? `<tr><td>${t('mtMain')}</td><td class="num"><b>${m.lines.find(l => l.key === 'mtMain').bars}</b> × ${m.o.bar}</td></tr>` : ''}
         <tr><td>${t('cchTotal')}</td><td class="num"><b>${m.cch.total}</b> × ${m.cch.bar} (${m.cch.hBars} + ${m.cch.wallBars})</td></tr>
         <tr><td>${t('mtHangers')}</td><td class="num"><b>${m.cch.hangers}</b> × ${fmt(m.cch.hangL, 0)} cm</td></tr>
+        ${m.cove.len ? `<tr><td>💡 ${t('coveT')}</td><td class="num"><b>${m.cove.boards}</b> ${t('gypsumW')} · ${m.cove.trackBars} ${t('trackW')} · ${m.cove.studBars} ${t('studW')} (${fmt(m.cove.len / 100, 1)} m)</td></tr>` : ''}
         ${m.track.len ? `<tr><td>${t('trackT')}</td><td class="num"><b>${m.track.bars}</b> × ${m.track.bar}</td></tr>` : ''}
         <tr><td>${t('floorTiles')}</td><td class="num"><b>${tiles}</b> × ${fl.L}×${fl.W}</td></tr>
         <tr><td>${t('openingsW')}</td><td class="num">${(r.openings || []).length} · ${t('sockets')} ${(r.sockets || []).length}</td></tr>

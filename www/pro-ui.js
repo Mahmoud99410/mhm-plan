@@ -261,6 +261,7 @@
               <tr><td>${t('cchForWalls')}<br><small class="muted">${t('cchPerim')}</small></td><td class="num">${fmt(C.perim / 100, 1)} m</td><td class="num">${bars(C.wallBars)}</td></tr>
               <tr class="sum"><td>🔩 ${t('cchTotal')}<br><small class="muted">${cm(C.bar)}</small></td><td></td><td class="num">${bars(C.total)}</td></tr>
               ${Tk.len ? `<tr><td>${t('trackT')}<br><small class="muted">${cm(Tk.bar)} · ${Tk.n} ${t('curvesW')}</small></td><td class="num">${fmt(Tk.len / 100, 1)} m</td><td class="num">${bars(Tk.bars)}</td></tr>` : ''}
+              ${m.cove.len ? `<tr class="sum2"><td>💡 ${t('coveT')}<br><small class="muted">${m.cove.items.map(it => t('cove_' + it.kind) + ' ' + fmt(it.len / 100, 1) + ' m · ' + fmt(it.width, 0) + ' cm').join(' + ')}</small></td><td class="num">${fmt(m.cove.len / 100, 1)} m</td><td class="num">${bars(m.cove.boards)} ${t('gypsumW')}<br>${bars(m.cove.trackBars)} ${t('trackW')} · ${bars(m.cove.studBars)} ${t('studW')}</td></tr>` : ''}
               <tr><td>${t('mtHangers')}</td><td></td><td class="num"><b>${C.hangers}</b></td></tr>
               ${m.lines.filter(l => ['mtScrews', 'mtAnchors', 'mtStuds'].includes(l.key) && l.count).map(l => `<tr><td>${t(l.key)}</td><td></td><td class="num"><b>${l.count}</b></td></tr>`).join('')}
             </tbody></table>

@@ -169,10 +169,12 @@
     out.push({ key: 'mtCchWall', len: cch.perim, bars: cch.wallBars, waste: cch.wallWaste }, { key: 'mtCchHang', len: hangers * hangL, bars: hBars, count: hangers }, { key: 'mtStuds', count: Math.ceil(steps / 60) }, { key: 'mtHangers', count: hangers, gap: o.hangGap },
       { key: 'mtScrews', count: Math.ceil((o.boards || 0) * o.screwsPerBoard) }, { key: 'mtAnchors', count: hangers + Math.ceil(perim / 60) });
     if (track.len) out.push({ key: 'mtTrack', len: track.len, bars: track.bars, waste: track.waste });
+    const cove = covePieces(room, { L: o.L || 240, W: o.W || 120 });
+    if (cove.len) out.push({ key: 'coveTrack', len: cove.track, bars: cove.trackBars }, { key: 'coveStud', len: cove.stud, bars: cove.studBars });
     const jointSeg = c => furAlong === 'u' ? cut(A.loc, 'u', c).map(([s, e]) => [A.toW(s, c), A.toW(e, c)]) : cut(A.loc, 'v', c).map(([s, e]) => [A.toW(c, s), A.toW(c, e)]);
     const jlo = furAlong === 'u' ? A.v0 : A.u0;
     const align = { on: o.alignJoints !== false, para, omegaW, fromWall: joints.map(j => j - jlo), bearing: omegaW / 2, joints, jointSegs: joints.map(jointSeg), maxGap: spacings.length ? Math.max(...spacings) : 0, minGap: spacings.length ? Math.min(...spacings) : 0, spacings, onOmega: joints.filter(j => fur.some(l => Math.abs(l.at - j) < 0.6)).length };
-    return { o, warn: chk.warn, two, cch, track, angleLen, align, fur: fur.map((l, i) => Object.assign(lab(l, pf.lines[i]), { joint: joints.some(j => Math.abs(j - l.at) < 0.6) })), mains: mains.map((l, i) => lab(l, pm.lines[i])), hangPts, bins: { omega: pf.bins, main: pm.bins }, lines: out };
+    return { o, warn: chk.warn, two, cch, track, cove, angleLen, align, fur: fur.map((l, i) => Object.assign(lab(l, pf.lines[i]), { joint: joints.some(j => Math.abs(j - l.at) < 0.6) })), mains: mains.map((l, i) => lab(l, pm.lines[i])), hangPts, bins: { omega: pf.bins, main: pm.bins }, lines: out };
   }
 
   // ---------- waste optimiser: try board lengths, directions, joint pattern and start wall ----------
@@ -381,7 +383,36 @@
   }
 
   // take-off of a built-in unit made of gypsum board: board faces, frame, corner bead, shelves, LED, doors
-  function builtTakeoff(f) {
+  // gypsum for the hidden-light (LED) coves: the small dropped profile along the walls ("نازلة" for the hidden light),
+  // the lip of a dropped frame that hides the LED, and the LED on top of floating panels.
+  //   plain profile along the walls = soffit (offset from the wall) + vertical drop + lip that hides the LED
+  //   cove of a dropped frame        = lip (upstand) on the inner edge of the frame
+  // metal: an angle on the wall (C-channel already counted), a track at the drop edge, short studs/hangers every 60 cm
+  function covePieces(room, cfg) {
+    cfg = Object.assign({ L: 240, W: 120, lip: 6, trackBar: 300, studBar: 300 }, cfg || {});
+    const out = { items: [], len: 0, stripArea: 0, boards: 0, track: 0, stud: 0, bead: 0, hangers: 0 };
+    let cs = []; try { cs = Cl().coves(room) || []; } catch (e) { return out; }
+    const st = (room.lights && room.lights.strip) || {};
+    for (const c of cs) {
+      const L = c.length || G.perimeter(c.line); if (!L) continue;
+      if (c.kind === 'plain') { const soffit = Math.max(8, st.offset || 15), drop = c.drop || 12, width = soffit + drop + cfg.lip;
+        out.items.push({ kind: 'plain', len: L, soffit, drop, lip: cfg.lip, width }); out.stripArea += width * L; out.track += 2 * L; out.stud += Math.ceil(L / 60) * (drop + soffit); out.hangers += Math.ceil(L / 90); out.bead += L; }
+      else if (c.kind === 'cove') { const width = cfg.lip + 4; out.items.push({ kind: 'cove', len: L, lip: cfg.lip, width }); out.stripArea += width * L; out.track += L; out.stud += Math.ceil(L / 60) * cfg.lip; out.bead += L; }
+      else continue;
+      out.len += L;
+    }
+    // strips are cut along the board length: how many strips of each width fit across one board
+    for (const it of out.items) { const per = Math.max(1, Math.floor(cfg.W / it.width)), n = Math.ceil(it.len * 1.05 / cfg.L); it.strips = n; it.perBoard = per; it.boards = Math.ceil(n / per); out.boards += it.boards; }
+    out.stripArea /= 1e4; out.trackBars = Math.ceil(out.track * 1.05 / cfg.trackBar); out.studBars = Math.ceil(out.stud * 1.05 / cfg.studBar); out.beadBars = Math.ceil(out.bead * 1.05 / 300);
+    return out;
+  }
+  // Built-in unit of gypsum board, built like a drywall partition:
+  //  every side/divider = a stud wall: U-track at floor + ceiling, C-studs at the front edge and against the wall (and every ≤60 cm),
+  //  wall track against the wall, two board faces (left + right) and a front strip, corner bead on the two front corners.
+  //  top (when the unit is lower than the ceiling) and gypsum shelves = horizontal frames: track front + back, studs across.
+  //  every face is cut from whole boards (L×W) → real board count + cut plan.
+  function builtTakeoff(f, cfg) {
+    cfg = Object.assign({ L: 240, W: 120, thick: 1.25, roomH: 0, studBar: 300, trackBar: 300, beadBar: 300, angleBar: 300 }, cfg || {});
     const op = Object.assign({ mat: 'wood', T: 10, sections: 0, secKinds: '', shelves: 4, shelfMat: 'wood', drawers: 0, doorType: f.type === 'builtin' || f.type === 'bookshelf' ? 'none' : 'hinged', led: false, ledShelves: false }, f.opt || {});
     const w = f.w, d = f.d, h = f.h, gyp = op.mat === 'gypsum', T = gyp ? Math.max(4, +op.T || 10) : 1.8;
     const n = Math.max(1, op.sections || Math.max(1, Math.round(w / (f.type === 'wardrobe' ? 80 : 90))));
@@ -389,20 +420,69 @@
     const kinds = Array.from({ length: n }, (_, i) => a[i] || (f.type === 'wardrobe' ? (i === 0 ? 'hang' : i === n - 1 && n > 2 ? 'drawers' : i % 2 ? 'shelves' : 'hang') : f.type === 'tvUnit' ? (i === Math.floor(n / 2) ? 'tv' : 'shelves') : 'shelves'));
     const sw = Math.max(5, (w - 2 * T - (n - 1) * T) / n);
     let shelves = 0, rods = 0; kinds.forEach(k => { const m = Math.max(1, op.shelves | 0); shelves += k === 'shelves' ? m : k === 'hang' ? 1 : k === 'drawers' ? 3 : k === 'tv' ? 1 : k === 'hang2' ? 2 : k === 'hangShelves' ? 1 + Math.min(4, m) : k === 'drawersHang' ? 2 : k === 'drawersShelves' ? 1 + m : 0; rods += k === 'hang' || k === 'hangShelves' || k === 'drawersHang' ? 1 : k === 'hang2' ? 2 : 0; });
-    const out = { gyp, n, sw, kinds, shelves, rods, shelfMat: op.shelfMat, area: 0, frame: 0, bead: 0, led: 0, doorType: op.doorType, doorArea: op.doorType === 'none' ? 0 : w * h / 1e4 };
-    if (gyp) {
-      const vert = n + 1; // sides + dividers: two faces each + front edge
-      out.area += vert * (2 * h * d + T * h);
-      out.area += w * d + w * T; // top (visible underside) + front edge
-      out.frame += vert * (2 * h + (Math.ceil(h / 60) + 1) * d) + 2 * w + (Math.ceil(w / 60) + 1) * d;
-      out.bead += vert * h + w;
-      if (op.shelfMat === 'gypsum') { out.area += shelves * (2 * sw * d + sw * 6); out.frame += shelves * (2 * sw + (Math.ceil(sw / 60) + 1) * d); out.bead += shelves * sw; }
-      out.area /= 1e4;
-    }
+    const out = { gyp, n, sw, T, kinds, shelves, rods, shelfMat: op.shelfMat, area: 0, frame: 0, bead: 0, led: 0, doorType: op.doorType, doorArea: op.doorType === 'none' ? 0 : w * h / 1e4,
+      track: 0, stud: 0, wallTrack: 0, angle: 0, pieces: [], panels: [], boards: 0, sheets: [], cfg };
     if (op.led) out.led += n * sw; if (op.ledShelves) out.led += shelves * sw;
+    if (!gyp) return out;
+    const toCeil = cfg.roomH && h >= cfg.roomH - 3, BL = cfg.L, BW = cfg.W;
+    const face = (name, a1, b1, qty) => { // a face bigger than a board is cut into pieces; every joint gets a noggin (track) behind it
+      const big = Math.max(a1, b1), small = Math.min(a1, b1);
+      if (small > BW && big > BL) { // both sides too big: split along the short side too
+        const nb = Math.ceil(small / BW); for (let i = 0; i < nb; i++) face(name, big, Math.min(BW, small - i * BW), qty); return; }
+      const nseg = Math.ceil(big / (small <= BW ? BL : BW) - 1e-6), seg = small <= BW ? BL : BW;
+      for (let i = 0; i < nseg; i++) for (let q = 0; q < qty; q++) out.pieces.push({ name, a: Math.min(seg, big - i * seg), b: small });
+      if (nseg > 1 && small > 20) out.track += (nseg - 1) * small * qty; // noggins behind the joints
+    };
+    const vert = n + 1;
+    // 1) sides and dividers
+    out.panels.push({ key: 'bpSides', n: vert, size: Math.round(h) + '×' + Math.round(d) + '×' + T });
+    face('bpFaceSide', h, d, vert * 2);      // left + right faces
+    face('bpFront', h, T, vert);              // front strip
+    out.track += vert * 2 * d;                // floor + top tracks
+    out.wallTrack += vert * h;                // against the wall
+    const studsPer = 2 + Math.max(0, Math.ceil(d / 60) - 1); out.stud += vert * studsPer * h;
+    out.bead += vert * 2 * h;                 // two front corners
+    // 2) top of the unit (only when it doesn't reach the ceiling)
+    if (!toCeil) { out.panels.push({ key: 'bpTop', n: 1, size: Math.round(w) + '×' + Math.round(d) });
+      face('bpTopFace', w, d, 2); face('bpFront', w, T, 1); out.track += 2 * w; out.stud += (Math.ceil(w / 60) + 1) * d; out.bead += 2 * w; }
+    else out.track += 2 * w; // ceiling track along the front and the wall
+    // 3) gypsum shelves = small horizontal frames; wood/glass shelves sit on metal angles
+    if (op.shelfMat === 'gypsum') { out.panels.push({ key: 'bpShelf', n: shelves, size: Math.round(sw) + '×' + Math.round(d) });
+      face('bpShelfFace', sw, d, shelves * 2); face('bpFront', sw, T, shelves); out.track += shelves * 2 * sw; out.stud += shelves * (Math.ceil(sw / 40) + 1) * d; out.bead += shelves * 2 * sw; }
+    else out.angle += shelves * 2 * d;
+    // pack the pieces into whole boards (guillotine shelves, pieces may rotate)
+    const P2 = out.pieces.map(p => ({ name: p.name, a: Math.max(p.a, p.b), b: Math.min(p.a, p.b) })).sort((x, y) => y.b - x.b || y.a - x.a), sheets = [];
+    for (const p of P2) {
+      let placed = false;
+      for (const s of sheets) { for (const sh of s.shelves) if (p.b <= sh.h + 0.01 && sh.x + p.a <= BL + 0.01) { sh.items.push({ name: p.name, x: sh.x, y: sh.y, w: p.a, h: p.b }); sh.x += p.a; placed = true; break; }
+        if (placed) break; if (s.y + p.b <= BW + 0.01 && p.a <= BL) { const sh = { y: s.y, h: p.b, x: p.a, items: [{ name: p.name, x: 0, y: s.y, w: p.a, h: p.b }] }; s.shelves.push(sh); s.y += p.b; placed = true; break; } }
+      if (!placed) { const sh = { y: 0, h: p.b, x: p.a, items: [{ name: p.name, x: 0, y: 0, w: p.a, h: p.b }] }; sheets.push({ y: p.b, shelves: [sh] }); }
+    }
+    out.sheets = sheets; out.boards = sheets.length;
+    out.area = out.pieces.reduce((t, p) => t + p.a * p.b, 0) / 1e4;
+    out.waste = out.boards ? Math.max(0, 100 - out.area * 1e4 / (out.boards * BL * BW) * 100) : 0;
+    out.frame = out.track + out.stud + out.wallTrack;
+    out.trackBars = Math.ceil((out.track + out.wallTrack) * 1.05 / cfg.trackBar); out.studBars = Math.ceil(out.stud * 1.05 / cfg.studBar);
+    out.beadBars = Math.ceil(out.bead * 1.05 / cfg.beadBar); out.angleBars = out.angle ? Math.ceil(out.angle * 1.05 / cfg.angleBar) : 0;
+    out.screwsG = Math.ceil(out.area * 30); out.screwsM = Math.ceil(out.stud / 30 * 2 + 4 * vert * studsPer);
     return out;
   }
+  // board cut plan of a built-in unit
+  function drawBuiltSheets(ctx, w, h, B, t, fs) {
+    fs = fs || 1; const L = B.cfg.L, W = B.cfg.W, n = B.sheets.length, cols = Math.min(3, n) || 1, rows = Math.ceil(n / cols), pad = 14 * fs;
+    const cw = (w - pad * (cols + 1)) / cols, s = Math.min(cw / L, ((h - pad * (rows + 1)) / rows - 18 * fs) / W);
+    ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, w, h); ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    const col = { bpFaceSide: '#bfdbfe', bpFront: '#fde68a', bpTopFace: '#bbf7d0', bpShelfFace: '#fbcfe8' };
+    B.sheets.forEach((sh, i) => {
+      const x0 = pad + (i % cols) * (cw + pad), y0 = pad + Math.floor(i / cols) * ((h - pad) / rows) + 16 * fs;
+      ctx.fillStyle = '#334155'; ctx.font = `bold ${12 * fs}px system-ui`; ctx.fillText('#' + (i + 1) + '  ' + L + '×' + W, x0 + L * s / 2, y0 - 9 * fs);
+      ctx.fillStyle = '#f1f5f9'; ctx.fillRect(x0, y0, L * s, W * s);
+      for (const sv of sh.shelves) for (const it of sv.items) { ctx.fillStyle = col[it.name] || '#e2e8f0'; ctx.fillRect(x0 + it.x * s, y0 + it.y * s, it.w * s, it.h * s); ctx.strokeStyle = '#475569'; ctx.lineWidth = 1; ctx.strokeRect(x0 + it.x * s, y0 + it.y * s, it.w * s, it.h * s);
+        if (it.w * s > 30 * fs && it.h * s > 12 * fs) { ctx.fillStyle = '#0f172a'; ctx.font = `${Math.min(11, it.h * s / 2) * fs}px system-ui`; ctx.fillText('⁦' + Math.round(it.w) + '×' + Math.round(it.h) + '⁩', x0 + (it.x + it.w / 2) * s, y0 + (it.y + it.h / 2) * s); } }
+      ctx.strokeStyle = '#0f172a'; ctx.lineWidth = 2; ctx.strokeRect(x0, y0, L * s, W * s);
+    });
+  }
 
-  const api = { builtTakeoff, drawWiring, LOADS, DEDICATED, sizeFor, wiring, wiringHouse, axes, boards, metal, packBars, checkMetal, optimizeBoards, tiles, optimizeTiles, drawTiles, electric, drawBoards, drawMetal, drawElectric };
+  const api = { covePieces, drawBuiltSheets, builtTakeoff, drawWiring, LOADS, DEDICATED, sizeFor, wiring, wiringHouse, axes, boards, metal, packBars, checkMetal, optimizeBoards, tiles, optimizeTiles, drawTiles, electric, drawBoards, drawMetal, drawElectric };
   if (node) module.exports = api; else root.Pro = Object.assign(root.Pro || {}, api);
 })(typeof window !== 'undefined' ? window : globalThis);

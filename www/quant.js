@@ -24,7 +24,7 @@
         hangers: { on: false, rate: 1, price: 0 },
         installPrice: 0, materials: true,
         // exact take-off from each room's board plan and metal frame (site tools) instead of per-m² estimates
-        detailed: false, thick: 12.5, builtIn: { beadPrice: 0, shelfPrice: 0, woodT: 18 }, boardType: 'regular', boardTypes: { regular: { price: 0 }, moisture: { price: 0 }, fire: { price: 0 } },
+        detailed: false, thick: 12.5, builtIn: { beadPrice: 0, shelfPrice: 0, woodT: 18, trackPrice: 0, studPrice: 0, anglePrice: 0, trackBar: 300, studBar: 300 }, boardType: 'regular', boardTypes: { regular: { price: 0 }, moisture: { price: 0 }, fire: { price: 0 } },
         omega: { type: 't05', bar: 300, prices: { t04: 0, t05: 0, t06: 0 } },
         cch: { bar: 300, cut: 40, price: 0 },            // C-channel: hangers cut from bars + the angle round the walls
         track: { bar: 300, price: 0 },                   // bendable track for curved designs
@@ -183,12 +183,29 @@
         if (g.screws.on) lines.push(line('gypsum', 'screws', ceil(sheetA * g.screws.rate / g.screws.box), 'box', g.screws.price, { note: g.screws.box + ' pc' }));
         if (g.hangers.on && ceilA > 0) lines.push(line('gypsum', 'hangers', ceil(ceilA / M2 * g.hangers.rate), 'pc', g.hangers.price));
       }
-      // built-in units of gypsum board (wardrobes, shelves, TV units, niches…)
-      if (Pro()) { let bA = 0, bF = 0, bB = 0, ws = {}; for (const r of indoor) for (const f of r.furniture || []) { if (f.hidden || !['wardrobe', 'bookshelf', 'tvUnit', 'builtin'].includes(f.type)) continue; const B = Pro().builtTakeoff(f); if (B.gyp) { bA += B.area; bF += B.frame; bB += B.bead; } if (B.shelfMat === 'wood' && (B.gyp || f.type === 'builtin')) { const k = Math.round(B.sw) + '×' + Math.round(f.d - 3); ws[k] = (ws[k] || 0) + B.shelves; } }
-        const bi = g.builtIn || {};
-        if (bA > 0) { lines.push(line('gypsum', 'builtInBoards', ceil(bA * 1.12 * 1e4 / (g.boardL * g.boardW)), 'pc', mp(g.price), { note: G.fmtNum(bA, 2) + ' m²' }));
-          lines.push(line('gypsum', 'builtInFrame', ceil(bF * 1.05 / (g.omega && g.omega.bar || 300)), 'bar', mp((g.omega && g.omega.prices && g.omega.prices[g.omega.type]) || 0), { note: G.fmtNum(bF / 100, 1) + ' m' }));
-          lines.push(line('gypsum', 'cornerBead', ceil(bB * 1.05 / 300), 'bar', bi.beadPrice || 0, { note: G.fmtNum(bB / 100, 1) + ' m' })); }
+      // hidden-light coves (the small dropped gypsum along the walls / the lip of a frame)
+      if (Pro()) { const cv = { boards: 0, len: 0, track: 0, stud: 0, bead: 0, hangers: 0 };
+        for (const r of indoor) { const s = sel(calc, 'gypsum', r); if (!s.on || !s.ceiling) continue; const C = Pro().covePieces(r, { L: g.boardL, W: g.boardW }); cv.boards += C.boards; cv.len += C.len; cv.track += C.track; cv.stud += C.stud; cv.bead += C.bead; cv.hangers += C.hangers; }
+        if (cv.boards) { const bi = g.builtIn || {};
+          lines.push(line('gypsum', 'coveBoards', cv.boards, 'pc', mp(g.price), { note: G.fmtNum(cv.len / 100, 1) + ' m' }));
+          lines.push(line('gypsum', 'coveTrack', ceil(cv.track * 1.05 / (bi.trackBar || 300)), 'bar', bi.trackPrice || 0, { note: G.fmtNum(cv.track / 100, 1) + ' m' }));
+          lines.push(line('gypsum', 'coveStud', ceil(cv.stud * 1.05 / (bi.studBar || 300)), 'bar', bi.studPrice || 0, { note: G.fmtNum(cv.stud / 100, 1) + ' m · ⟂ ' + cv.hangers }));
+          lines.push(line('gypsum', 'cornerBead', ceil(cv.bead * 1.05 / 300), 'bar', bi.beadPrice || 0, { note: G.fmtNum(cv.bead / 100, 1) + ' m' }));
+        } }
+      // built-in units of gypsum board (wardrobes, shelves, TV units, niches…) — framed like a drywall partition
+      if (Pro()) { const bi = g.builtIn || {}, acc = { boards: 0, area: 0, track: 0, stud: 0, bead: 0, angle: 0, sg: 0, sm: 0 }, ws = {};
+        for (const r of indoor) for (const f of r.furniture || []) { if (f.hidden || !['wardrobe', 'bookshelf', 'tvUnit', 'builtin'].includes(f.type)) continue;
+          const B = Pro().builtTakeoff(f, { L: g.boardL, W: g.boardW, roomH: r.height, studBar: bi.studBar || 300, trackBar: bi.trackBar || 300 });
+          if (B.gyp) { acc.boards += B.boards; acc.area += B.area; acc.track += B.track + B.wallTrack; acc.stud += B.stud; acc.bead += B.bead; acc.angle += B.angle; acc.sg += B.screwsG; acc.sm += B.screwsM; }
+          if (B.shelfMat === 'wood' && (B.gyp || f.type === 'builtin')) { const k = Math.round(B.sw) + '×' + Math.round(f.d - 3); ws[k] = (ws[k] || 0) + B.shelves; } }
+        if (acc.boards) {
+          lines.push(line('gypsum', 'builtInBoards', acc.boards, 'pc', mp(g.price), { note: G.fmtNum(g.boardL) + '×' + G.fmtNum(g.boardW) + ' · ' + G.fmtNum(acc.area, 2) + ' m²' }));
+          lines.push(line('gypsum', 'builtInTrack', ceil(acc.track * 1.05 / (bi.trackBar || 300)), 'bar', bi.trackPrice || 0, { note: G.fmtNum(acc.track / 100, 1) + ' m' }));
+          lines.push(line('gypsum', 'builtInStud', ceil(acc.stud * 1.05 / (bi.studBar || 300)), 'bar', bi.studPrice || 0, { note: G.fmtNum(acc.stud / 100, 1) + ' m' }));
+          lines.push(line('gypsum', 'cornerBead', ceil(acc.bead * 1.05 / 300), 'bar', bi.beadPrice || 0, { note: G.fmtNum(acc.bead / 100, 1) + ' m' }));
+          if (acc.angle) lines.push(line('gypsum', 'shelfAngles', ceil(acc.angle * 1.05 / 300), 'bar', bi.anglePrice || 0, { note: G.fmtNum(acc.angle / 100, 1) + ' m' }));
+          lines.push(line('gypsum', 'builtInScrews', acc.sg + acc.sm, 'pc', 0, { note: acc.sg + ' + ' + acc.sm }));
+        }
         Object.keys(ws).forEach(k => lines.push(line('gypsum', 'woodShelves', ws[k], 'pc', bi.shelfPrice || 0, { note: k + ' cm · ' + (bi.woodT || 18) + ' mm' })));
       }
       lines.push(line('gypsum', 'gypsumArea', +total.toFixed(2), 'm2', 0));

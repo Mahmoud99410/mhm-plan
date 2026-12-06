@@ -115,7 +115,7 @@
       [t('cchForHangers'), m.cch.hBars + ' × ' + m.cch.bar, m.cch.hangers + ' × ' + G.fmtNum(m.cch.hangL, 0) + ' cm'],
       [t('cchForWalls'), m.cch.wallBars + ' × ' + m.cch.bar, G.fmtNum(m.cch.perim / 100, 1) + ' m'],
       [t('mtHangers'), String(m.cch.hangers), t('hangGap') + ' ' + G.fmtNum(m.o.hangGap, 0)],
-    ]).concat(m.track.len ? [[t('trackT'), m.track.bars + ' × ' + m.track.bar, G.fmtNum(m.track.len / 100, 1) + ' m']] : []).concat(m.lines.filter(l => ['mtScrews', 'mtAnchors', 'mtStuds'].includes(l.key) && l.count).map(l => [t(l.key), String(l.count), ''])), { size: 18 });
+    ]).concat(m.cove.len ? [[t('coveT'), m.cove.boards + ' ' + t('u_pc') + ' ' + t('gypsumW'), G.fmtNum(m.cove.len / 100, 1) + ' m · ' + m.cove.trackBars + ' ' + t('trackW') + ' + ' + m.cove.studBars + ' ' + t('studW')]] : []).concat(m.track.len ? [[t('trackT'), m.track.bars + ' × ' + m.track.bar, G.fmtNum(m.track.len / 100, 1) + ' m']] : []).concat(m.lines.filter(l => ['mtScrews', 'mtAnchors', 'mtStuds'].includes(l.key) && l.count).map(l => [t(l.key), String(l.count), ''])), { size: 18 });
     proPages(doc, r, { tBoards: true, tMetal: true }, t);
     doc.finish(t); return doc;
   }
